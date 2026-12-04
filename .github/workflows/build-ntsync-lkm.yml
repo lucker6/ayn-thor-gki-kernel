@@ -62,7 +62,7 @@ jobs:
           xml = Path("kernel_src/android/abi_gki_aarch64.xml").read_text(encoding="utf-8", errors="replace")
           lines = []
           for name, crc in re.findall(r"<elf-symbol name='([^']+)'[^>]*crc='(0x[0-9a-fA-F]+)'", xml):
-              lines.append(f"{crc}\t{name}\tvmlinux\tEXPORT_SYMBOL")
+              lines.append(f"{crc}\t{name}\tvmlinux\tEXPORT_SYMBOL\t")
           Path("out/Module.symvers").write_text("\n".join(lines) + "\n", encoding="utf-8")
           print(f"Generated out/Module.symvers with {len(lines)} official android13-5.15 KMI symbols.")
           PYEOF
