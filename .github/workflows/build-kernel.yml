@@ -73,6 +73,11 @@ on:
         required: false
         default: true
         type: boolean
+      vanilla_gki_test:
+        description: "Diagnostic: build pure vanilla AOSP gki_defconfig (zero patches) for boot isolation"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -102,6 +107,7 @@ jobs:
       ENABLE_RCU_LAZY: ${{ inputs.enable_rcu_lazy != false }}
       ENABLE_BBG: ${{ inputs.enable_bbg != false }}
       ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next != false }}
+      VANILLA_GKI_TEST: ${{ inputs.vanilla_gki_test == true }}
 
     steps:
       - name: Free runner disk space
@@ -171,20 +177,40 @@ jobs:
 
       - name: Apply modular patch pipeline (01..05)
         run: |
-          chmod +x scripts/*.sh patches/*/*.sh
-          bash scripts/apply_patches.sh "${PWD}/kernel_src"
+          if [ "$VANILLA_GKI_TEST" = "true" ]; then
+            echo "VANILLA_GKI_TEST=true: skipping all custom patches (only cleaning setlocalversion)."
+            sed -i 's/echo "-dirty"/# suppressed -dirty/' kernel_src/scripts/setlocalversion
+            sed -i 's/echo "+"/# suppressed +/' kernel_src/scripts/setlocalversion
+            : > "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
+          else
+            chmod +x scripts/*.sh patches/*/*.sh
+            bash scripts/apply_patches.sh "${PWD}/kernel_src"
+          fi
 
       - name: Configure kernel (gki_defconfig + AYN Thor fragment)
         run: |
           mkdir -p out
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
 
-          # Merge static AYN Thor fragment + dynamic patch-group fragment
-          KCONFIG_CONFIG="${PWD}/out/.config" \
-            kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
-            "${PWD}/out/.config" \
-            "${PWD}/configs/ayn_thor_gki.fragment" \
-            "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
+          if [ "$VANILLA_GKI_TEST" = "true" ]; then
+            cat << 'EOF' > "${PWD}/out/vanilla.fragment"
+          CONFIG_LOCALVERSION="-android13-8"
+          # CONFIG_LOCALVERSION_AUTO is not set
+          CONFIG_MODULE_SCMVERSION=y
+          CONFIG_I2C_CHARDEV=y
+          EOF
+            KCONFIG_CONFIG="${PWD}/out/.config" \
+              kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
+              "${PWD}/out/.config" \
+              "${PWD}/out/vanilla.fragment"
+          else
+            # Merge static AYN Thor fragment + dynamic patch-group fragment
+            KCONFIG_CONFIG="${PWD}/out/.config" \
+              kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
+              "${PWD}/out/.config" \
+              "${PWD}/configs/ayn_thor_gki.fragment" \
+              "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
+          fi
 
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
@@ -209,7 +235,9 @@ jobs:
 
       - name: Run strict KMI & .config verification gate
         run: |
-          bash scripts/verify_kmi_and_config.sh "${PWD}/out"
+          if [ "$VANILLA_GKI_TEST" != "true" ]; then
+            bash scripts/verify_kmi_and_config.sh "${PWD}/out"
+          fi
           python3 scripts/verify_kmi_abi.py --kernel-src "${PWD}/kernel_src" --out-dir "${PWD}/out" --strict
           UTS_RELEASE="$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' out/include/generated/utsrelease.h)"
           echo "UTS_RELEASE=${UTS_RELEASE}" >> "$GITHUB_ENV"
