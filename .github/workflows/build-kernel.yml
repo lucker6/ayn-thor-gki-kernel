@@ -1,0 +1,233 @@
+name: Build AYN Thor GKI 5.15 Kernel (android13-8)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "AOSP common kernel branch (must stay android13-5.15* for android13-8 KMI)"
+        required: false
+        default: "android13-5.15-lts"
+        type: string
+      clang_version:
+        description: "AOSP Clang version ('auto' = read from build.config.constants, or e.g. clang-r547379)"
+        required: false
+        default: "auto"
+        type: string
+      enable_ntsync:
+        description: "Enable /dev/ntsync driver (Winlator / DroidDeck / Wine)"
+        required: false
+        default: true
+        type: boolean
+      enable_sysvipc:
+        description: "Enable KMI-safe CONFIG_SYSVIPC + container namespaces"
+        required: false
+        default: true
+        type: boolean
+      enable_usbhid_1000hz:
+        description: "Set default usbhid.jspoll=1 (1000 Hz wired controllers)"
+        required: false
+        default: true
+        type: boolean
+      enable_zram_multi_comp:
+        description: "Enable ZRAM multi-comp (lz4 + zstd recompression if in tree)"
+        required: false
+        default: true
+        type: boolean
+      enable_adios_io:
+        description: "Opt-in: patch ADIOS I/O scheduler (fails loudly if upstream has no 5.15 patch)"
+        required: false
+        default: false
+        type: boolean
+      enable_rcu_lazy:
+        description: "Enable CONFIG_RCU_LAZY (if supported by LTS tree)"
+        required: false
+        default: true
+        type: boolean
+      enable_bbg:
+        description: "Enable Baseband-Guard (vc-teahouse/Baseband-guard)"
+        required: false
+        default: true
+        type: boolean
+      enable_ksu_next:
+        description: "Enable KernelSU-Next (Kprobes GKI 2.0)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-kernel:
+    name: Build GKI 5.15 (android13-8) + Companion Module
+    runs-on: ubuntu-24.04
+
+    env:
+      ARCH: arm64
+      SUBARCH: arm64
+      LLVM: "1"
+      LLVM_IAS: "1"
+      KBUILD_BUILD_USER: ayn-thor
+      KBUILD_BUILD_HOST: github-actions
+      ENABLE_NTSYNC: ${{ inputs.enable_ntsync != false }}
+      ENABLE_SYSVIPC: ${{ inputs.enable_sysvipc != false }}
+      ENABLE_USBHID_1000HZ: ${{ inputs.enable_usbhid_1000hz != false }}
+      ENABLE_ZRAM_MULTI_COMP: ${{ inputs.enable_zram_multi_comp != false }}
+      ENABLE_ADIOS_IO: ${{ inputs.enable_adios_io == true }}
+      ENABLE_RCU_LAZY: ${{ inputs.enable_rcu_lazy != false }}
+      ENABLE_BBG: ${{ inputs.enable_bbg != false }}
+      ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next != false }}
+
+    steps:
+      - name: Maximize runner build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 1024
+          temp-reserve-mb: 1024
+          swap-size-mb: 2048
+          remove-dotnet: "true"
+          remove-android: "true"
+          remove-haskell: "true"
+          remove-codeql: "true"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex gawk git \
+            kmod libelf-dev libssl-dev lld llvm python3 tar xz-utils zip
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ayn-thor-gki-5.15-${{ inputs.kernel_branch || 'android13-5.15-lts' }}
+          max-size: 2G
+
+      - name: Shallow clone AOSP common-android13-5.15-lts
+        run: |
+          BRANCH="${{ inputs.kernel_branch || 'android13-5.15-lts' }}"
+          echo "Cloning AOSP kernel/common branch: ${BRANCH}"
+          git clone --depth=1 --branch "${BRANCH}" \
+            https://android.googlesource.com/kernel/common kernel_src
+          echo "KERNEL_SHA=$(git -C kernel_src rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Download AOSP prebuilt Clang toolchain
+        run: |
+          REQ_CLANG="${{ inputs.clang_version || 'auto' }}"
+          if [ "$REQ_CLANG" = "auto" ]; then
+            if [ -f kernel_src/build.config.constants ]; then
+              REQ_CLANG="$(sed -n 's/^CLANG_VERSION=//p' kernel_src/build.config.constants | head -n 1)"
+            fi
+          fi
+          REQ_CLANG="${REQ_CLANG:-clang-r450784e}"
+          echo "Resolved AOSP Clang version: ${REQ_CLANG}"
+
+          mkdir -p toolchain
+          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${REQ_CLANG}.tar.gz"
+          echo "Downloading ${CLANG_URL}..."
+          if curl -fsSL "$CLANG_URL" | tar -xz -C toolchain; then
+            echo "Downloaded AOSP ${REQ_CLANG} successfully."
+          else
+            echo "Fallback: trying android13-release branch for ${REQ_CLANG}..."
+            FALLBACK_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android13-release/${REQ_CLANG}.tar.gz"
+            curl -fsSL "$FALLBACK_URL" | tar -xz -C toolchain
+          fi
+
+          echo "${PWD}/toolchain/bin" >> "$GITHUB_PATH"
+          "${PWD}/toolchain/bin/clang" --version
+
+      - name: Apply modular patch pipeline (01..05)
+        run: |
+          chmod +x scripts/*.sh patches/*/*.sh
+          bash scripts/apply_patches.sh "${PWD}/kernel_src"
+
+      - name: Configure kernel (gki_defconfig + AYN Thor fragment)
+        run: |
+          mkdir -p out
+          make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+
+          # Merge static AYN Thor fragment + dynamic patch-group fragment
+          KCONFIG_CONFIG="${PWD}/out/.config" \
+            kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
+            "${PWD}/out/.config" \
+            "${PWD}/configs/ayn_thor_gki.fragment" \
+            "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
+
+          make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+      - name: Compile GKI kernel Image (ThinLTO + ccache)
+        run: |
+          NPROC="$(nproc)"
+          echo "Building kernel with ${NPROC} parallel jobs..."
+          make -C kernel_src O="${PWD}/out" -j"${NPROC}" \
+            ARCH=arm64 \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CC="ccache clang" \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            Image
+
+          test -f out/arch/arm64/boot/Image
+
+      - name: Run strict KMI & .config verification gate
+        run: |
+          bash scripts/verify_kmi_and_config.sh "${PWD}/out"
+          UTS_RELEASE="$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' out/include/generated/utsrelease.h)"
+          echo "UTS_RELEASE=${UTS_RELEASE}" >> "$GITHUB_ENV"
+
+      - name: Package AnyKernel3 flashable ZIP
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+          cp -f anykernel/anykernel.sh AnyKernel3/anykernel.sh
+          cp -f out/arch/arm64/boot/Image AnyKernel3/Image
+
+          mkdir -p artifacts
+          cp -f out/arch/arm64/boot/Image artifacts/Image
+          cp -f out/.config artifacts/defconfig.final
+
+          AK3_ZIP="artifacts/AnyKernel3-AYN-Thor-${UTS_RELEASE}.zip"
+          (cd AnyKernel3 && zip -r9 "../${AK3_ZIP}" . -x '*.git*')
+          echo "AK3_ZIP=${AK3_ZIP}" >> "$GITHUB_ENV"
+          ls -lh artifacts/
+
+      - name: Package KernelSU companion module (ayn-thor-tuner.zip)
+        run: |
+          chmod +x companion/ayn-thor-tuner/*.sh
+          mkdir -p artifacts
+          (cd companion/ayn-thor-tuner && zip -r9 ../../artifacts/ayn-thor-tuner.zip .)
+          ls -lh artifacts/ayn-thor-tuner.zip
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ayn-thor-gki-${{ env.UTS_RELEASE }}
+          path: |
+            artifacts/AnyKernel3-AYN-Thor-*.zip
+            artifacts/Image
+            artifacts/ayn-thor-tuner.zip
+            artifacts/defconfig.final
+          retention-days: 30
+
+      - name: Write build summary
+        run: |
+          {
+            echo "## AYN Thor GKI 5.15 Build Summary"
+            echo ""
+            echo "- **UTS_RELEASE (KMI):** \`${UTS_RELEASE}\`"
+            echo "- **Upstream Commit:** \`${KERNEL_SHA}\`"
+            echo "- **NTSync (\`/dev/ntsync\`):** \`${ENABLE_NTSYNC}\`"
+            echo "- **KMI-Safe SYSVIPC:** \`${ENABLE_SYSVIPC}\`"
+            echo "- **Baseband-Guard:** \`${ENABLE_BBG}\`"
+            echo "- **KernelSU-Next:** \`${ENABLE_KSU_NEXT}\`"
+            echo "- **Artifacts:** \`AnyKernel3-AYN-Thor-${UTS_RELEASE}.zip\`, raw \`Image\`, \`ayn-thor-tuner.zip\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,25 @@
+# Build outputs & local artifacts
+out/
+kernel_src/
+toolchain/
+AnyKernel3/
+*.img
+*.zip
+*.tar.gz
+*.tar.xz
+*.ko
+*.log
+
+# Local prompt & device dumps (keep device/ directory tracked via .gitkeep if needed)
+GEMINI_PROMPT.md
+device/*.img
+device/*.gz
+device/*.txt
+
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+*~
+__pycache__/
+*.pyc

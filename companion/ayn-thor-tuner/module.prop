@@ -1,0 +1,6 @@
+id=ayn-thor-tuner
+name=AYN Thor Kernel Companion Tuner
+version=v1.0.0
+versionCode=100
+author=AYN Thor GKI Project
+description=KMI-safe boot-time tuning for AYN Thor (SM8550 Stock Android 13): UFS I/O scheduler, ZRAM-Turbo + MGLRU, Winlator/Proton vm.max_map_count, BBR+CAKE streaming sysctl, and optional gaming profile.
