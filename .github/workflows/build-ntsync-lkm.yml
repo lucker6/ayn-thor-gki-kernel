@@ -1,11 +1,11 @@
-name: Build NTSync LKM (android13-5.15 / clang-r450784e)
+name: Build Pure-KMI NTSync LKM (android13-5.15 / clang-r450784e / ThinLTO+CFI)
 
 on:
   workflow_dispatch:
 
 jobs:
   build-ntsync-lkm:
-    name: Build ntsync-android13-5.15.ko (No Full Kernel Build)
+    name: Build Pure-KMI CFI-Safe ntsync-android13-5.15.ko
     runs-on: ubuntu-24.04
 
     steps:
@@ -23,11 +23,76 @@ jobs:
           git clone --depth=1 --branch android13-5.15-lts \
             https://android.googlesource.com/kernel/common kernel_src
           git clone --depth=1 https://github.com/Aessd/NTsync-Android-LKM.git ntsync_lkm
-          # Add __nocfi to functions calling dynamically-resolved kallsyms pointers (required on CONFIG_CFI_CLANG=y)
-          sed -i 's/static int __init resolve_symbols(/static int __init __nocfi resolve_symbols(/' ntsync_lkm/drivers/misc/ntsync.c
-          sed -i 's/static int ntsync_schedule(/static int __nocfi ntsync_schedule(/' ntsync_lkm/drivers/misc/ntsync.c
-          sed -i 's/static void ntsync_fix_perms_worker(/static void __nocfi ntsync_fix_perms_worker(/' ntsync_lkm/drivers/misc/ntsync.c
-          grep -n "__nocfi" ntsync_lkm/drivers/misc/ntsync.c
+
+      - name: Patch ntsync.c to pure exported KMI symbols (ZERO kprobes / kallsyms)
+        run: |
+          python3 - << 'PYEOF'
+          import re
+          from pathlib import Path
+
+          p = Path("ntsync_lkm/drivers/misc/ntsync.c")
+          src = p.read_text(encoding="utf-8")
+
+          # 1. Replace schedule_hrtimeout_range_clock_func call with pure exported hrtimer_init_sleeper + schedule()
+          helper = """
+          static int ntsync_hrtimeout_clock(ktime_t *expires, clockid_t clock)
+          {
+              struct hrtimer_sleeper t;
+              int ret;
+
+              if (!expires) {
+                  schedule();
+                  return -EINTR;
+              }
+
+              hrtimer_init_sleeper_on_stack(&t, clock, HRTIMER_MODE_ABS);
+              hrtimer_set_expires_range_ns(&t.timer, *expires, 0);
+              hrtimer_sleeper_start_expires(&t, HRTIMER_MODE_ABS);
+              if (likely(t.task))
+                  schedule();
+              hrtimer_cancel(&t.timer);
+              ret = !t.task ? 0 : -EINTR;
+              destroy_hrtimer_on_stack(&t.timer);
+              return ret;
+          }
+          """
+
+          assert "schedule_hrtimeout_range_clock_func(" in src, "Expected schedule_hrtimeout_range_clock_func call"
+          src = src.replace(
+              "schedule_hrtimeout_range_clock_func(timeout_ptr, 0, HRTIMER_MODE_ABS, clock)",
+              "ntsync_hrtimeout_clock(timeout_ptr, clock)",
+          )
+
+          # Insert helper right before ntsync_schedule
+          idx = src.find("static int ntsync_schedule(")
+          assert idx != -1, "Could not find ntsync_schedule"
+          src = src[:idx] + helper + "\n" + src[idx:]
+
+          # 2. Replace ntsync_init and ntsync_exit with clean misc_register / misc_deregister ONLY
+          #    (no kprobes, no kallsyms_lookup_name, no delayed_work perm worker; userspace sets chmod 0666)
+          init_pat = re.compile(
+              r"static int __init ntsync_init\(void\)\s*\{.*?\}\s*static void __exit ntsync_exit\(void\)\s*\{.*?\}",
+              re.DOTALL,
+          )
+          clean_init_exit = """static int __init ntsync_init(void)
+          {
+              return misc_register(&ntsync_misc);
+          }
+
+          static void __exit ntsync_exit(void)
+          {
+              misc_deregister(&ntsync_misc);
+          }"""
+          new_src, count = init_pat.subn(clean_init_exit, src)
+          assert count == 1, f"Expected 1 ntsync_init/exit match, got {count}"
+
+          # 3. Remove unused resolve_symbols and ntsync_fix_perms_worker so no kprobe symbols are linked
+          new_src = re.sub(r"static int __init resolve_symbols\(void\)\s*\{.*?\n\}", "", new_src, flags=re.DOTALL)
+          new_src = re.sub(r"static void ntsync_fix_perms_worker\(struct work_struct \*work\)\s*\{.*?\n\}", "", new_src, flags=re.DOTALL)
+
+          p.write_text(new_src, encoding="utf-8")
+          print("Successfully patched ntsync.c to 100% pure exported KMI symbols (zero kprobes/kallsyms).")
+          PYEOF
 
       - name: Download exact Google android13-5.15 Clang (clang-r450784e)
         run: |
@@ -44,17 +109,14 @@ jobs:
           echo "${PWD}/toolchain/bin" >> "$GITHUB_PATH"
           "${PWD}/toolchain/bin/clang" --version
 
-      - name: Prepare kernel headers & generate android13-8 Module.symvers
+      - name: Prepare kernel headers (ThinLTO + CFI matching stock zram.ko) & generate android13-8 Module.symvers
         run: |
           mkdir -p out
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           kernel_src/scripts/config --file "${PWD}/out/.config" \
-            -d LTO_CLANG \
-            -e LTO_NONE \
-            -d LTO_CLANG_THIN \
+            -e LTO_CLANG_THIN \
             -d LTO_CLANG_FULL \
-            -d THINLTO \
-            -d CFI_CLANG \
+            -e CFI_CLANG \
             -d LOCALVERSION_AUTO \
             --set-str LOCALVERSION "-android13-8"
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
@@ -72,7 +134,7 @@ jobs:
           print(f"Generated out/Module.symvers with {len(lines)} official android13-5.15 KMI symbols.")
           PYEOF
 
-      - name: Build ntsync-android13-5.15.ko
+      - name: Build Pure-KMI CFI-safe ntsync-android13-5.15.ko
         run: |
           make -C kernel_src O="${PWD}/out" M="${PWD}/ntsync_lkm" \
             ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -82,7 +144,7 @@ jobs:
           cp -f ntsync_lkm/drivers/misc/ntsync.ko artifacts/ntsync-android13-5.15.ko
           llvm-strip -d artifacts/ntsync-android13-5.15.ko
           ls -lh artifacts/ntsync-android13-5.15.ko
-          modinfo artifacts/ntsync-android13-5.15.ko || strings artifacts/ntsync-android13-5.15.ko | grep -E "vermagic=|license="
+          readelf -sW artifacts/ntsync-android13-5.15.ko | grep -iE "cfi_check|kprobe|kallsyms|misc_register" || true
 
       - name: Upload ntsync-android13-5.15.ko artifact
         uses: actions/upload-artifact@v4
