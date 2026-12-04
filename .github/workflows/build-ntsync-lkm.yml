@@ -117,9 +117,12 @@ jobs:
           mkdir -p out
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           kernel_src/scripts/config --file "${PWD}/out/.config" \
-            -e LTO_CLANG_THIN \
+            -d LTO_CLANG \
+            -e LTO_NONE \
+            -d LTO_CLANG_THIN \
             -d LTO_CLANG_FULL \
-            -e CFI_CLANG \
+            -d THINLTO \
+            -d CFI_CLANG \
             -d LOCALVERSION_AUTO \
             --set-str LOCALVERSION "-android13-8"
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
