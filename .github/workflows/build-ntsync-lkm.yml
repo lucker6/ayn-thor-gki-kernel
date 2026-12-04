@@ -86,9 +86,12 @@ jobs:
           new_src, count = init_pat.subn(clean_init_exit, src)
           assert count == 1, f"Expected 1 ntsync_init/exit match, got {count}"
 
-          # 3. Remove unused resolve_symbols and ntsync_fix_perms_worker so no kprobe symbols are linked
+          # 3. Remove unused resolve_symbols, ntsync_fix_perms_worker, and unused static vars
           new_src = re.sub(r"static int __init resolve_symbols\(void\)\s*\{.*?\n\}", "", new_src, flags=re.DOTALL)
           new_src = re.sub(r"static void ntsync_fix_perms_worker\(struct work_struct \*work\)\s*\{.*?\n\}", "", new_src, flags=re.DOTALL)
+          new_src = new_src.replace("SYM_LIST(DECLARE)", "/* SYM_LIST removed: pure exported KMI */")
+          new_src = new_src.replace("static struct delayed_work ntsync_perm_work;", "")
+          new_src = new_src.replace("static kallsyms_lookup_name_t kallsyms_lookup_name_func;", "")
 
           p.write_text(new_src, encoding="utf-8")
           print("Successfully patched ntsync.c to 100% pure exported KMI symbols (zero kprobes/kallsyms).")
