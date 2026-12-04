@@ -80,16 +80,11 @@ jobs:
       ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next != false }}
 
     steps:
-      - name: Maximize runner build space
-        uses: easimon/maximize-build-space@master
-        with:
-          root-reserve-mb: 1024
-          temp-reserve-mb: 1024
-          swap-size-mb: 2048
-          remove-dotnet: "true"
-          remove-android: "true"
-          remove-haskell: "true"
-          remove-codeql: "true"
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - name: Checkout repository
         uses: actions/checkout@v4
