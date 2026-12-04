@@ -28,6 +28,21 @@ on:
         required: false
         default: true
         type: boolean
+      enable_gki_ptrace:
+        description: "Apply WildKernels GKI 5.15 ptrace fix (Wine/FEX/Winlator)"
+        required: false
+        default: true
+        type: boolean
+      enable_lz4_armv8:
+        description: "Integrate LZ4 1.10.0 + lz4armv8 ARM64 assembly (BruhKernel)"
+        required: false
+        default: true
+        type: boolean
+      enable_wild_perf:
+        description: "Apply KMI-safe ARM64 mem/clear_page/F2FS patches (WildKernels)"
+        required: false
+        default: true
+        type: boolean
       enable_zram_multi_comp:
         description: "Enable ZRAM multi-comp (lz4 + zstd recompression if in tree)"
         required: false
@@ -37,6 +52,11 @@ on:
         description: "Opt-in: patch ADIOS I/O scheduler (fails loudly if upstream has no 5.15 patch)"
         required: false
         default: false
+        type: boolean
+      enable_bbrv3:
+        description: "Apply Google BBRv3 backport for android13-5.15-lts (WildKernels)"
+        required: false
+        default: true
         type: boolean
       enable_rcu_lazy:
         description: "Enable CONFIG_RCU_LAZY (if supported by LTS tree)"
@@ -73,8 +93,12 @@ jobs:
       ENABLE_NTSYNC: ${{ inputs.enable_ntsync != false }}
       ENABLE_SYSVIPC: ${{ inputs.enable_sysvipc != false }}
       ENABLE_USBHID_1000HZ: ${{ inputs.enable_usbhid_1000hz != false }}
+      ENABLE_GKI_PTRACE: ${{ inputs.enable_gki_ptrace != false }}
+      ENABLE_LZ4_ARMV8: ${{ inputs.enable_lz4_armv8 != false }}
+      ENABLE_WILD_PERF: ${{ inputs.enable_wild_perf != false }}
       ENABLE_ZRAM_MULTI_COMP: ${{ inputs.enable_zram_multi_comp != false }}
       ENABLE_ADIOS_IO: ${{ inputs.enable_adios_io == true }}
+      ENABLE_BBRV3: ${{ inputs.enable_bbrv3 != false }}
       ENABLE_RCU_LAZY: ${{ inputs.enable_rcu_lazy != false }}
       ENABLE_BBG: ${{ inputs.enable_bbg != false }}
       ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next != false }}

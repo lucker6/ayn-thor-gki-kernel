@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENABLE_NTSYNC="${ENABLE_NTSYNC:-true}"
 ENABLE_SYSVIPC="${ENABLE_SYSVIPC:-true}"
 ENABLE_USBHID_1000HZ="${ENABLE_USBHID_1000HZ:-true}"
+ENABLE_GKI_PTRACE="${ENABLE_GKI_PTRACE:-true}"
 
 cd "$KERNEL_DIR"
 
@@ -67,6 +68,16 @@ if [ "$ENABLE_USBHID_1000HZ" = "true" ]; then
             echo "[02-gaming] Note: hid_jspoll_interval declaration pattern not found in ${HID_CORE} (still configurable via cmdline usbhid.jspoll=1)."
         fi
     fi
+fi
+
+# 4. GKI 5.15 ptrace compatibility fix (WildKernels/kernel_patches - helps Wine/FEX/Winlator)
+if [ "$ENABLE_GKI_PTRACE" = "true" ]; then
+    echo "[02-gaming] Applying GKI 5.15 ptrace fix (WildKernels/kernel_patches)..."
+    PTRACE_PATCH="$(mktemp)"
+    curl -fsSL "https://raw.githubusercontent.com/WildKernels/kernel_patches/main/gki_ptrace.patch" -o "$PTRACE_PATCH"
+    patch -p1 -F 3 --forward < "$PTRACE_PATCH"
+    rm -f "$PTRACE_PATCH"
+    echo "[02-gaming] GKI ptrace fix applied."
 fi
 
 echo "[02-gaming] Done."
