@@ -196,6 +196,8 @@ jobs:
             cat << 'EOF' > "${PWD}/out/vanilla.fragment"
           CONFIG_LOCALVERSION="-android13-8"
           # CONFIG_LOCALVERSION_AUTO is not set
+          CONFIG_LTO_CLANG_THIN=y
+          # CONFIG_LTO_CLANG_FULL is not set
           CONFIG_MODULE_SCMVERSION=y
           CONFIG_I2C_CHARDEV=y
           EOF
