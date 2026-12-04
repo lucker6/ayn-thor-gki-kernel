@@ -51,7 +51,8 @@ if [ "$ENABLE_BBG" = "true" ]; then
     curl -fsSL "https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh" | bash
     if grep -q 'config BBG' security/Kconfig 2>/dev/null || [ -d security/baseband-guard ]; then
         echo "CONFIG_BBG=y" >> "$DYNAMIC_FRAG"
-        echo "[04-net-power-security] Baseband-Guard integrated (CONFIG_BBG=y)."
+        echo 'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf,baseband_guard"' >> "$DYNAMIC_FRAG"
+        echo "[04-net-power-security] Baseband-Guard integrated (CONFIG_BBG=y + baseband_guard in CONFIG_LSM)."
     else
         echo "ERROR: Baseband-Guard setup.sh completed but security/baseband-guard was not detected." >&2
         exit 1

@@ -6,9 +6,9 @@ Production-ready, KMI-safe Android GKI 2.0 (`5.15.*-android13-8`) build reposito
 
 1. **Layer 1 – KMI-Safe GKI Kernel (`boot_a` / `boot_b`)**
    - Base: AOSP `common-android13-5.15-lts` preserving `KMI_GENERATION=8` (`5.15.xxx-android13-8`) for full compatibility with all 298 stock `/vendor_dlkm/lib/modules/*.ko` modules.
-   - Strict KMI invariants enforced by CI gate: `CONFIG_CFI_CLANG=y`, `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_HZ=250`, `CONFIG_LTO_CLANG_THIN=y`.
-   - Gaming & Emulation: built-in `/dev/ntsync` driver (Linux 5.15 CFI-safe backport), KMI-safe `CONFIG_SYSVIPC=y` + container namespaces, THP strictly `madvise`-only, `usbhid.jspoll=1`.
-   - Memory, Storage & Streaming: MGLRU enabled by default, ZRAM LZ4/ZSTD + multi-comp, blk-mq schedulers (`mq-deadline`/`kyber`, optional ADIOS), F2FS compression, BBR + CAKE + FQ_CODEL, Baseband-Guard, and KernelSU-Next (Kprobes GKI 2.0).
+   - Strict KMI invariants enforced by CI gate: `CONFIG_CFI_CLANG=y`, `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_HZ=250`, `CONFIG_LTO_CLANG_THIN=y`, `# CONFIG_MODULE_SIG_FORCE is not set`.
+   - Gaming & Emulation: built-in `/dev/ntsync` driver (Linux 5.15 CFI-safe backport), KMI-safe `CONFIG_SYSVIPC=y` + container namespaces, GKI 5.15 `ptrace` fix (`WildKernels/kernel_patches`), THP strictly `madvise`-only, `usbhid.jspoll=1`.
+   - Memory, Storage & Streaming: **LZ4 1.10.0 + `lz4armv8`** ARM64 assembly (`nothingnesscore/BruhKernel`), MGLRU enabled by default, ZRAM LZ4/ZSTD + multi-comp, KMI-safe ARM64 `mem`/`clear_page` & F2FS congestion/GC patches (`WildKernels/kernel_patches`), blk-mq schedulers (`mq-deadline`/`kyber`, optional ADIOS), **Google BBRv3** (`WildKernels/kernel_patches`) + CAKE + FQ_CODEL, Baseband-Guard, and KernelSU-Next (Kprobes GKI 2.0).
 
 2. **Layer 2 – KernelSU Companion Module (`ayn-thor-tuner.zip`)**
    - Boot-time sysfs/sysctl tuning without touching `/vendor_dlkm`:

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Patch Group 02: Gaming & Emulation (NTSync, KMI-safe SYSVIPC, usbhid.jspoll)
+# Patch Group 02: Gaming & Emulation (Upstream Battle-Tested Patches)
+#   - NTSync (/dev/ntsync): WildKernels/kernel_patches (android13-5.15 compat + base)
+#   - KMI-safe SYSVIPC: ravindu644/Droidspaces-OSS (ANDROID_KABI_USE slots 6/7/8)
+#   - GKI 5.15 ptrace fix: WildKernels/kernel_patches (gki_ptrace.patch)
+#   - 1000 Hz USB HID polling default (usbhid.jspoll=1)
 # =============================================================================
 set -euo pipefail
 
 KERNEL_DIR="${1:?Usage: apply.sh <kernel_dir>}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ENABLE_NTSYNC="${ENABLE_NTSYNC:-true}"
 ENABLE_SYSVIPC="${ENABLE_SYSVIPC:-true}"
@@ -14,47 +17,34 @@ ENABLE_GKI_PTRACE="${ENABLE_GKI_PTRACE:-true}"
 
 cd "$KERNEL_DIR"
 
-# 1. NTSync (/dev/ntsync) backport
+# 1. NTSync (/dev/ntsync) via WildKernels/kernel_patches (android13-5.15)
 if [ "$ENABLE_NTSYNC" = "true" ]; then
-    echo "[02-gaming] Installing /dev/ntsync driver (Linux 5.15 CFI-safe backport)..."
-    install -m 0644 "${SCRIPT_DIR}/ntsync.h" include/uapi/linux/ntsync.h
-    install -m 0644 "${SCRIPT_DIR}/ntsync.c" drivers/misc/ntsync.c
-
-    if ! grep -q 'config NTSYNC' drivers/misc/Kconfig; then
-        python3 - << 'PYEOF'
-from pathlib import Path
-p = Path("drivers/misc/Kconfig")
-text = p.read_text(encoding="utf-8")
-entry = """
-config NTSYNC
-\ttristate "NT synchronization primitive emulation"
-\thelp
-\t  This module provides kernel support for emulation of Windows NT
-\t  synchronization primitives via /dev/ntsync (used by Wine, Proton,
-\t  FEX, Winlator, and DroidDeck).
-
-"""
-idx = text.rfind("endmenu")
-if idx == -1:
-    raise SystemExit("ERROR: could not find endmenu in drivers/misc/Kconfig")
-p.write_text(text[:idx] + entry + text[idx:], encoding="utf-8")
-PYEOF
-    fi
-
-    if ! grep -q 'CONFIG_NTSYNC' drivers/misc/Makefile; then
-        echo 'obj-$(CONFIG_NTSYNC)		+= ntsync.o' >> drivers/misc/Makefile
-    fi
-    echo "[02-gaming] NTSync wired into drivers/misc/{Kconfig,Makefile}."
+    echo "[02-gaming] Applying WildKernels NTSync patches for android13-5.15..."
+    NTSYNC_BASE_URL="https://raw.githubusercontent.com/WildKernels/kernel_patches/main/common/ntsync"
+    for p in ntsync_compat_android13-5.15.patch ntsync_base.patch; do
+        TMP_P="$(mktemp)"
+        curl -fsSL "${NTSYNC_BASE_URL}/${p}" -o "$TMP_P"
+        echo "  -> Applying ${p}"
+        patch -p1 -F 3 --forward < "$TMP_P"
+        rm -f "$TMP_P"
+    done
+    echo "[02-gaming] WildKernels NTSync patches applied cleanly."
 else
     echo "[02-gaming] Skipping NTSync (ENABLE_NTSYNC=false)."
 fi
 
-# 2. KMI-safe CONFIG_SYSVIPC (relocates sysvsem/sysvshm behind #ifndef __GENKSYMS__)
+# 2. KMI-safe CONFIG_SYSVIPC via ravindu644/Droidspaces-OSS (ANDROID_KABI_RESERVE 6/7/8)
 if [ "$ENABLE_SYSVIPC" = "true" ]; then
-    echo "[02-gaming] Applying KMI-safe CONFIG_SYSVIPC guard to include/linux/sched.h..."
-    python3 "${SCRIPT_DIR}/patch_sysvipc_kmi.py" "$KERNEL_DIR"
+    echo "[02-gaming] Applying Droidspaces-OSS KMI-safe SYSVIPC kABI patch (android13-5.15)..."
+    SYSV_PATCH="$(mktemp)"
+    curl -fsSL \
+        "https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/main/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch" \
+        -o "$SYSV_PATCH"
+    patch -p1 -F 3 --forward < "$SYSV_PATCH"
+    rm -f "$SYSV_PATCH"
+    echo "[02-gaming] Droidspaces-OSS SYSVIPC kABI patch applied cleanly."
 else
-    echo "[02-gaming] Skipping SYSVIPC KMI patch (ENABLE_SYSVIPC=false)."
+    echo "[02-gaming] Skipping SYSVIPC kABI patch (ENABLE_SYSVIPC=false)."
 fi
 
 # 3. Default usbhid.jspoll=1 for 1000 Hz wired USB controllers (still runtime-overridable)
@@ -65,7 +55,7 @@ if [ "$ENABLE_USBHID_1000HZ" = "true" ]; then
             sed -i 's/static unsigned int hid_jspoll_interval;/static unsigned int hid_jspoll_interval = 1;/' "$HID_CORE"
             echo "[02-gaming] Set default usbhid.jspoll=1 in ${HID_CORE}."
         else
-            echo "[02-gaming] Note: hid_jspoll_interval declaration pattern not found in ${HID_CORE} (still configurable via cmdline usbhid.jspoll=1)."
+            echo "[02-gaming] Note: hid_jspoll_interval pattern not found in ${HID_CORE} (still configurable via cmdline)."
         fi
     fi
 fi

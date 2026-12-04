@@ -33,12 +33,14 @@ CONFIG_LOCALVERSION="-android13-8"
 # NTSync driver (/dev/ntsync)
 CONFIG_NTSYNC=y
 
-# Container & X11-SHM support (SYSVIPC guarded by KMI-safe patch)
+# Container & X11-SHM support (SYSVIPC guarded by Droidspaces-OSS kABI patch)
 CONFIG_SYSVIPC=y
 CONFIG_POSIX_MQUEUE=y
 CONFIG_IPC_NS=y
 CONFIG_PID_NS=y
 CONFIG_UTS_NS=y
+CONFIG_USER_NS=y
+CONFIG_CGROUP_DEVICE=y
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
 
