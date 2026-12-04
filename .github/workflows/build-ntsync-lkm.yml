@@ -23,6 +23,11 @@ jobs:
           git clone --depth=1 --branch android13-5.15-lts \
             https://android.googlesource.com/kernel/common kernel_src
           git clone --depth=1 https://github.com/Aessd/NTsync-Android-LKM.git ntsync_lkm
+          # Add __nocfi to functions calling dynamically-resolved kallsyms pointers (required on CONFIG_CFI_CLANG=y)
+          sed -i 's/static int __init resolve_symbols(/static int __init __nocfi resolve_symbols(/' ntsync_lkm/drivers/misc/ntsync.c
+          sed -i 's/static int ntsync_schedule(/static int __nocfi ntsync_schedule(/' ntsync_lkm/drivers/misc/ntsync.c
+          sed -i 's/static void ntsync_fix_perms_worker(/static void __nocfi ntsync_fix_perms_worker(/' ntsync_lkm/drivers/misc/ntsync.c
+          grep -n "__nocfi" ntsync_lkm/drivers/misc/ntsync.c
 
       - name: Download exact Google android13-5.15 Clang (clang-r450784e)
         run: |
