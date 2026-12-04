@@ -48,15 +48,15 @@ jobs:
         run: |
           mkdir -p out
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
-          cat << 'EOF' > out/lkm.fragment
-          CONFIG_LTO_CLANG_THIN=y
-          # CONFIG_LTO_CLANG_FULL is not set
-          CONFIG_LOCALVERSION="-android13-8"
-          # CONFIG_LOCALVERSION_AUTO is not set
-          EOF
-          KCONFIG_CONFIG="${PWD}/out/.config" \
-            kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
-            "${PWD}/out/.config" "${PWD}/out/lkm.fragment"
+          kernel_src/scripts/config --file "${PWD}/out/.config" \
+            -d LTO_CLANG \
+            -e LTO_NONE \
+            -d LTO_CLANG_THIN \
+            -d LTO_CLANG_FULL \
+            -d THINLTO \
+            -d CFI_CLANG \
+            -d LOCALVERSION_AUTO \
+            --set-str LOCALVERSION "-android13-8"
           make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make -C kernel_src O="${PWD}/out" -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 modules_prepare
 
@@ -80,6 +80,7 @@ jobs:
             modules
           mkdir -p artifacts
           cp -f ntsync_lkm/drivers/misc/ntsync.ko artifacts/ntsync-android13-5.15.ko
+          llvm-strip -d artifacts/ntsync-android13-5.15.ko
           ls -lh artifacts/ntsync-android13-5.15.ko
           modinfo artifacts/ntsync-android13-5.15.ko || strings artifacts/ntsync-android13-5.15.ko | grep -E "vermagic=|license="
 
