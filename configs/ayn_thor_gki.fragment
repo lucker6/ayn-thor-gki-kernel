@@ -34,14 +34,18 @@ CONFIG_LOCALVERSION="-android13-8"
 CONFIG_NTSYNC=y
 
 # Container & X11-SHM support (SYSVIPC guarded by Droidspaces-OSS kABI patch)
+# NOTE: Do NOT enable CONFIG_DEVTMPFS_MOUNT on Android (breaks Android init / ueventd /dev mount).
 # NOTE: CONFIG_USER_NS, CONFIG_CGROUP_DEVICE, and CONFIG_POSIX_MQUEUE are excluded
 # because they alter struct cred/super_block/ucounts CRCs on android13-8 KMI.
 CONFIG_SYSVIPC=y
 CONFIG_IPC_NS=y
 CONFIG_PID_NS=y
 CONFIG_UTS_NS=y
-CONFIG_DEVTMPFS=y
-CONFIG_DEVTMPFS_MOUNT=y
+# CONFIG_DEVTMPFS is not set
+# CONFIG_DEVTMPFS_MOUNT is not set
+
+# Stock AYN Thor hardware parity
+CONFIG_I2C_CHARDEV=y
 
 # Transparent Huge Pages: STRICTLY madvise-only (never always)
 CONFIG_TRANSPARENT_HUGEPAGE=y
@@ -57,10 +61,8 @@ CONFIG_HID_GENERIC=y
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 
-# ZRAM & compression algorithms
-CONFIG_ZRAM=y
-CONFIG_ZRAM_WRITEBACK=y
-CONFIG_ZRAM_MEMORY_TRACKING=y
+# ZRAM & compression algorithms (keep CONFIG_ZRAM=m as in stock gki_defconfig to match vendor_boot/zram.ko)
+CONFIG_ZRAM=m
 CONFIG_CRYPTO_LZ4=y
 CONFIG_CRYPTO_LZ4HC=y
 CONFIG_CRYPTO_ZSTD=y

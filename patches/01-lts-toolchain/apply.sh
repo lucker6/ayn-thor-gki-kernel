@@ -9,10 +9,11 @@ cd "$KERNEL_DIR"
 
 echo "[01-lts-toolchain] Applying KMI preservation and safe ARM64 tuning..."
 
-# 1. Prevent -dirty suffix in UTS_RELEASE so KMI string stays clean (5.15.xxx-android13-8)
+# 1. Prevent -dirty and trailing '+' suffix in UTS_RELEASE so KMI string stays clean (5.15.xxx-android13-8)
 if [ -f scripts/setlocalversion ]; then
     sed -i 's/echo "-dirty"/# suppressed -dirty for KMI cleanliness/' scripts/setlocalversion
-    echo "[01-lts-toolchain] Patched scripts/setlocalversion to suppress -dirty suffix."
+    sed -i 's/echo "+"/# suppressed trailing + for KMI cleanliness/' scripts/setlocalversion
+    echo "[01-lts-toolchain] Patched scripts/setlocalversion to suppress -dirty and + suffixes."
 fi
 
 # 2. Enforce KMI_GENERATION=8 if build.config.common exists
