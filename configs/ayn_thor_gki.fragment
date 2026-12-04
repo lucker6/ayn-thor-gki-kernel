@@ -34,13 +34,12 @@ CONFIG_LOCALVERSION="-android13-8"
 CONFIG_NTSYNC=y
 
 # Container & X11-SHM support (SYSVIPC guarded by Droidspaces-OSS kABI patch)
+# NOTE: CONFIG_USER_NS, CONFIG_CGROUP_DEVICE, and CONFIG_POSIX_MQUEUE are excluded
+# because they alter struct cred/super_block/ucounts CRCs on android13-8 KMI.
 CONFIG_SYSVIPC=y
-CONFIG_POSIX_MQUEUE=y
 CONFIG_IPC_NS=y
 CONFIG_PID_NS=y
 CONFIG_UTS_NS=y
-CONFIG_USER_NS=y
-CONFIG_CGROUP_DEVICE=y
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
 
@@ -68,8 +67,7 @@ CONFIG_CRYPTO_ZSTD=y
 CONFIG_ZSTD_COMPRESS=y
 CONFIG_ZSTD_DECOMPRESS=y
 
-# Block I/O schedulers (allow moving UFS off bfq)
-CONFIG_BLK_DEV_THROTTLING=y
+# Block I/O schedulers (allow moving UFS off bfq; do NOT enable CONFIG_BLK_DEV_THROTTLING as it alters blk-mq KMI)
 CONFIG_MQ_IOSCHED_DEADLINE=y
 CONFIG_MQ_IOSCHED_KYBER=y
 

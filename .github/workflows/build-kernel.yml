@@ -34,9 +34,9 @@ on:
         default: true
         type: boolean
       enable_lz4_armv8:
-        description: "Integrate LZ4 1.10.0 + lz4armv8 ARM64 assembly (BruhKernel)"
+        description: "Opt-in: LZ4 1.10.0 + lz4armv8 (NOTE: alters LZ4_* KMI CRCs; default false in favor of KMI-safe zram-lkm)"
         required: false
-        default: true
+        default: false
         type: boolean
       enable_wild_perf:
         description: "Apply KMI-safe ARM64 mem/clear_page/F2FS patches (WildKernels)"
@@ -94,7 +94,7 @@ jobs:
       ENABLE_SYSVIPC: ${{ inputs.enable_sysvipc != false }}
       ENABLE_USBHID_1000HZ: ${{ inputs.enable_usbhid_1000hz != false }}
       ENABLE_GKI_PTRACE: ${{ inputs.enable_gki_ptrace != false }}
-      ENABLE_LZ4_ARMV8: ${{ inputs.enable_lz4_armv8 != false }}
+      ENABLE_LZ4_ARMV8: ${{ inputs.enable_lz4_armv8 == true }}
       ENABLE_WILD_PERF: ${{ inputs.enable_wild_perf != false }}
       ENABLE_ZRAM_MULTI_COMP: ${{ inputs.enable_zram_multi_comp != false }}
       ENABLE_ADIOS_IO: ${{ inputs.enable_adios_io == true }}
