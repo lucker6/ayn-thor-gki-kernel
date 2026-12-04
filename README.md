@@ -1,62 +1,69 @@
-# AYN Thor Custom GKI 2.0 Kernel (`android13-8`) & Companion Tuner
+# AYN Thor Stock Android 13 Tuner & GKI 5.15 Kernel Research (`kalama` / SM8550)
 
-Production-ready, **KMI-verified** Android GKI 2.0 (`5.15.*-android13-8`) custom kernel CI pipeline and KernelSU companion tuning module for the **AYN Thor** (Qualcomm Snapdragon 8 Gen 2 / SM8550 / `kalama`) running **Stock Android 13**.
-
-## Why This Project Exists
-
-The AYN Thor ships with Stock Android 13 (`5.15.123-android13-8`) and **298 precompiled Qualcomm/vendor kernel modules** in `/vendor_dlkm/lib/modules` (`msm_kgsl.ko`, `sched-walt.ko`, `qca_cld3_kiwi_v2.ko`, `cnss2.ko`, dual-screen, audio, thermal/fan). Staying on Stock Android 13 preserves full dual-screen UI, AYN overlay controls, and stock fan behavior — while this kernel fixes the stock kernel's biggest gaming, emulation, memory, and streaming bottlenecks **without breaking `android13-8` KMI compatibility**:
-
-- Adds **`/dev/ntsync`** (missing on stock) for Winlator, Proton, Wine, FEX, and DroidDeck
-- Replaces slow **`lzo-rle`** ZRAM with **LZ4 1.10.0 + `lz4armv8`** ARM64 assembly (and optional **`lz4kd` LKM**)
-- Enables **MGLRU** (`0x0007`, disabled on stock) and raises `vm.max_map_count` to `1048576` (prevents Steam/Proton/Winlator VMA crashes)
-- Moves UFS storage (`sda`–`sdf`) off high-overhead **`bfq`** to low-latency blk-mq schedulers
-- Upgrades networking from `cubic` to **Google BBRv3 + CAKE** for low-latency Moonlight / Artemis / Chiaki streaming
+Verified **Magisk / KernelSU tuning module (`ayn-thor-tuner.zip`)**, live ADB verification tools, backup/recovery protocol, and experimental GKI 2.0 (`5.15.*-android13-8`) CI pipeline for the **AYN Thor** (Snapdragon 8 Gen 2 / SM8550 / Adreno 740) running **Stock Android 13** (`5.15.123-android13-8-gafd857749d1f`).
 
 ---
 
-## Upstream Projects, Patches & Why We Use Them
+## Project Status (Honest & Live-Tested on AYN Thor)
 
-Every enhancement in this repository builds directly on **verified, battle-tested open-source projects** rather than ad-hoc hacks:
-
-| Component / Enhancement | Upstream Project & Source | Why We Use It |
+| Component | Status | Live-Tested Result on Stock Android 13 |
 | :--- | :--- | :--- |
-| **GKI 5.15 LTS Kernel Base** | [AOSP `kernel/common`](https://android.googlesource.com/kernel/common) (`android13-5.15-lts`) | Official Google LTS stream maintaining `KMI_GENERATION=8` (`5.15.xxx-android13-8`) for 100% compatibility with all 298 stock `vendor_dlkm` modules. |
-| **AOSP Clang 20 + ThinLTO** | [AOSP Prebuilt Clang](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86) (`clang-r547379`) | Modern LLVM 20 codegen with `ThinLTO` + `LLVM_IAS=1` + safe `-mtune=cortex-x3` for Snapdragon 8 Gen 2. |
-| **NTSync (`/dev/ntsync`)** | [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (`common/ntsync/ntsync_compat_android13-5.15.patch` + `ntsync_base.patch`) | Native Windows NT synchronization primitives in kernel space — drastically reduces CPU overhead and stutter vs. esync/fsync in Winlator, Wine, Proton, and DroidDeck. |
-| **KMI-Safe `CONFIG_SYSVIPC`** | [`ravindu644/Droidspaces-OSS`](https://github.com/ravindu644/Droidspaces-OSS) (`001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch`) | Enables System V IPC (required by X11-SHM, Winlator, and Linux containers) using `ANDROID_KABI_USE` padding slots so `struct task_struct` ABI and module CRCs remain untouched. |
-| **GKI 5.15 Ptrace Fix** | [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (`gki_ptrace.patch`) | Fixes GKI 5.15 `ptrace` compatibility issues encountered by Wine, FEX, Winlator, and debuggers. |
-| **LZ4 1.10.0 + `lz4armv8`** | [`nothingnesscore/BruhKernel`](https://github.com/nothingnesscore/BruhKernel) (`zram/lz4` + `zram/5.15/lz4_1.10.0.patch`) | Replaces legacy kernel LZ4 with LZ4 1.10.0 + ARM64 NEON/assembly decompression (`LZ4_arm64_decompress_safe`) for dramatically faster ZRAM page-ins during heavy dual-screen multitasking & Switch/PC emulation. |
-| **LZ4KD ZRAM LKM (`.ko`)** | [`misaka5202/zram-lkm`](https://github.com/misaka5202/zram-lkm) (`zram-lkm-v0.1.6-android13-5.15-arm64.zip`) | Adds Huawei `lz4kd` / `lz4k` ZRAM compressors as loadable `.ko` modules with **zero core kernel KMI risk**; bundled directly with our CI artifacts and auto-detected by `ayn-thor-tuner`. |
-| **ARM64 Mem & F2FS Perf** | [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (`optimized_mem_operations.patch`, `clear_page_16bytes_align.patch`, `f2fs_reduce_congestion.patch`, `reduce_gc_thread_sleep_time.patch`) | Strictly KMI-safe ARM64 memory/page-clear speedups and reduced F2FS GC/I/O congestion (struct-altering patches like `file_struct_8bytes_align` are intentionally excluded). |
-| **Google BBRv3** | [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (`common/bbrv3/0001-net-tcp-backport-BBRv3-to-android13-5.15-lts.patch`) | Latest BBRv3 TCP congestion control paired with `CONFIG_NET_SCH_CAKE=y` & `FQ_CODEL` to eliminate bufferbloat and frame-pacing spikes in Moonlight / Artemis / Chiaki game streaming. |
-| **Container Kconfig** | [`1orz/android-gki-custom`](https://github.com/1orz/android-gki-custom) & [`ravindu644/Droidspaces-OSS`](https://github.com/ravindu644/Droidspaces-OSS) | Adds `CONFIG_USER_NS=y`, `CONFIG_CGROUP_DEVICE=y`, `IPC_NS`, `PID_NS`, `UTS_NS`, `POSIX_MQUEUE` for rootless Linux containers and DroidSpaces. |
-| **Baseband-Guard (`CONFIG_BBG`)** | [`vc-teahouse/Baseband-guard`](https://github.com/vc-teahouse/Baseband-guard) | Lightweight LSM protecting critical baseband/boot partitions from accidental or malicious writes (brick protection). |
-| **KernelSU-Next** | [`KernelSU-Next/KernelSU-Next`](https://github.com/KernelSU-Next/KernelSU-Next) | KMI-safe Kprobes-based GKI 2.0 root solution. |
-| **Offline KMI ABI CRC Gate** | Inspired by [`trivl-dev/nuwa-gki-ksu-susfs`](https://github.com/trivl-dev/nuwa-gki-ksu-susfs) (`scripts/verify_kmi_abi.py`) | Compares every shared symbol CRC in `out/vmlinux.symvers` against Google's official `android/abi_gki_aarch64.xml` **before packaging**, guaranteeing all 298 stock `vendor_dlkm` modules load cleanly. |
-| **AnyKernel3 Packaging** | [`osm0sis/AnyKernel3`](https://github.com/osm0sis/AnyKernel3) | Clean GKI kernel-only `boot_a`/`boot_b` flashable ZIP without touching `init_boot` or `vendor_boot`. |
-| **Optional ADIOS I/O** | [`firelzrd/adios`](https://github.com/firelzrd/adios) | Opt-in toggle (`enable_adios_io`) in GitHub Actions; defaults use KMI-safe `mq-deadline` / `kyber`. |
+| **`ayn-thor-tuner.zip`** ([companion/ayn-thor-tuner/](companion/ayn-thor-tuner/)) | ✅ **Working & Verified** | Tested via Magisk on Stock `5.15.123-android13-8`. Zero bootloops, all 387 stock modules intact. |
+| **ADB Verifier** ([scripts/adb_verify_thor.sh](scripts/adb_verify_thor.sh)) | ✅ **Working & Verified** | Confirms live kernel, modules, UFS scheduler, ZRAM, MGLRU, THP, `max_map_count`, and network qdisc. |
+| **Backup & KonaBess Guide** ([docs/FLASH_AND_BACKUP.md](docs/FLASH_AND_BACKUP.md)) | ✅ **Working & Verified** | Verified 11-partition backup & 3-second fastboot restore protocol + Adreno 740 GPU undervolting (≤ 692 MHz). |
+| **Custom `boot_a` GKI 5.15.227 CI** ([build-kernel.yml](.github/workflows/build-kernel.yml)) | ⚠️ **Experimental / WIP** | Compiles cleanly with `clang-r450784e` and passes `8,704 / 8,704` offline KMI ABI CRC verification (`scripts/verify_kmi_abi.py`), **but** even a 100% vanilla AOSP `5.15.227` `boot_a` image currently bootloops on AYN Thor Stock Android 13 (see [Known Hardware Findings](#known-hardware-findings)). |
 
 ---
 
-## Strict KMI & Safety Invariants (What We Intentionally Exclude)
+## What Works Right Now (`ayn-thor-tuner.zip` — Download from Releases)
 
-To guarantee zero bootloops and thermally safe long gaming sessions on Stock Android 13:
-- **Preserved:** `CONFIG_CFI_CLANG=y`, `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_HZ=250`, `CONFIG_LTO_CLANG_THIN=y`, `# CONFIG_MODULE_SIG_FORCE is not set` (so stock `qca_cld3_kiwi_v2.ko` / `rfkill.ko` Wi-Fi modules load cleanly).
-- **Enforced:** Transparent Huge Pages strictly `madvise`-only (`# CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS is not set`).
-- **Excluded:** Unpadded `BORE` scheduler (SM8550 uses Qualcomm `walt` in `vendor_dlkm`), `per-VMA` locking, `file_struct_8bytes_align`, `CONFIG_HZ=1000`, `futex_waitv` (superseded by NTSync), hardcoded GPU/CPU undervolting (use **KonaBess Next** up to 692 MHz after flashing).
+Download **`ayn-thor-tuner.zip`** from the [GitHub Releases](https://github.com/lucker6/ayn-thor-gki-kernel/releases) page, install it in **Magisk** or **KernelSU-Next** (**Modules -> Install**), and reboot.
+
+### Live-Verified Before / After on AYN Thor Stock Android 13
+
+| Subsystem | Stock Default | With `ayn-thor-tuner.zip` | Why It Helps |
+| :--- | :--- | :--- | :--- |
+| **UFS Storage (`sda`–`sdf`)** | `[bfq]` | **`[mq-deadline]`** (`iostats=0`, `add_random=0`, `rq_affinity=2`, `nomerges=1`, `nr_requests=128`) | Eliminates BFQ CPU overhead & I/O stutter on fast UFS flash. |
+| **ZRAM Compressor** | `[lzo-rle]` | **`[lz4]`** | Faster page decompression during heavy dual-screen multitasking & Switch/PC emulation. |
+| **MGLRU** | `0x0000` (off) | **`0x0003` (active)** | Multi-Gen LRU page reclaim reduces background app & emulator OOM kills. |
+| **Transparent Huge Pages** | `[never]` | **`[madvise]`** | Strictly opt-in THP (never `always`) prevents RAM bloat while accelerating apps that request it. |
+| **`vm.max_map_count`** | `65530` | **`1048576`** | Prevents Steam / Proton / FEX / Winlator VMA exhaustion crashes. |
+| **Streaming Network** | `pfifo_fast`, `tcp_fastopen=1` | **`fq_codel`**, **`tcp_fastopen=3`**, **16 MiB socket buffers** | Lower bufferbloat & jitter for Moonlight / Artemis / Chiaki Wi-Fi game streaming. |
+| **Optional Gaming Profile** | — | **`gaming-profile.sh`** (OFF by default) | On-demand Adreno 740 (`force_no_nap=1`, `bus_split=0`) + WALT (`up_rate_limit_us=0`) boost; thermal throttling stays ON. |
+
+### Verify & Toggle Optional Gaming Profile
+
+```bash
+# Check boot log & live values from PC via ADB
+bash scripts/adb_verify_thor.sh
+adb shell "cat /data/local/tmp/ayn-thor-tuner.log"
+
+# Toggle optional gaming profile (OFF by default; resets to OFF on reboot)
+adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh on'"
+adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh off'"
+adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh status'"
+```
 
 ---
 
-## Two-Layer Architecture & Artifacts
+## Known Hardware Findings (AYN Thor Stock Android 13)
 
-Each successful GitHub Actions run produces **4 ready-to-use artifacts**:
-1. **`AnyKernel3-AYN-Thor-<UTS_RELEASE>.zip`** – Flashable GKI kernel for `boot_a`/`boot_b`.
-2. **`Image`** – Raw kernel image for risk-free RAM testing via `fastboot boot`.
-3. **`ayn-thor-tuner.zip`** – Layer-2 KernelSU companion module ([companion/ayn-thor-tuner/](companion/ayn-thor-tuner/)): tunes UFS I/O (`sda`–`sdf`), ZRAM (`lz4kd` → `lz4` + `zstd` recompression), MGLRU (`0x0007`), `vm.max_map_count=1048576`, BBRv3 + CAKE sysctls, `/dev/ntsync` (`0666`), and includes an optional toggleable `gaming-profile.sh` (OFF by default).
-4. **`zram-lkm-v0.1.6-android13-5.15-arm64.zip`** – Optional `misaka5202/zram-lkm` KernelSU module adding `lz4kd`/`lz4k` compressors with zero KMI risk.
+Documented here so other AYN Thor developers do not repeat the same dead ends:
+
+1. **`fastboot boot` is ignored on AYN Thor ABL:** Qualcomm's Android 13 GKI v4 bootloader (`boot_a` + separate `init_boot_a`) returns `OKAY` over USB for `fastboot boot`, but ignores the RAM image and boots directly from `boot_a` on flash. Always back up `boot_a.img` and `init_boot_a.img` first.
+2. **Stock `5.15.123-android13-8-gafd857749d1f` is a private AYN/Qualcomm commit:** Commit `afd857749d1f` does not exist in public AOSP `kernel/common`, and even a 100% vanilla AOSP `android13-5.15-lts` (`5.15.227`, `clang-r450784e`, `8,704/8,704` KMI CRC match, valid `AVBf`/`AVB0` footer) bootloops when flashed to `boot_a` while `vbmeta_a` is enforcing (`flags=0x0`).
+3. **Out-of-tree LKMs on Stock `5.15.123-android13-8`:** Stock Android 13 enforces strict Pre-kCFI (`CONFIG_CFI_CLANG=y` without `CONFIG_CFI_PERMISSIVE`), causing out-of-tree `.ko` modules (`ntsync.ko`, `zram-lkm`) to trigger a kernel reboot on `insmod` / Magisk bootloop protection.
+4. **Best remaining hardware optimization on Stock Android 13:** Adreno 740 GPU undervolting via **KonaBess Next** (respecting the **692 MHz** SM8550 TrustZone limit) + latest **Mesa Turnip** Vulkan drivers in Winlator/Switch.
 
 ---
 
-## Flashing, Verification & Backup
+## Upstream Projects & Credits
 
-Follow the step-by-step protocol in [docs/FLASH_AND_BACKUP.md](docs/FLASH_AND_BACKUP.md) (mandatory `boot_a.img` backup → risk-free `fastboot boot` RAM test → permanent flash → `scripts/adb_verify_thor.sh` verification → optional **KonaBess Next** Adreno 740 GPU undervolting).
+- **KernelSU / Magisk Module Ecosystem:** Universal module installer compatible with Magisk v20.4+ and KernelSU-Next.
+- **Experimental GKI 5.15 Pipeline References** (in [patches/](patches/) & [scripts/verify_kmi_abi.py](scripts/verify_kmi_abi.py)):
+  - [AOSP `kernel/common`](https://android.googlesource.com/kernel/common) (`android13-5.15-lts`) & `master-kernel-build-2022/clang-r450784e`
+  - [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (NTSync, BBRv3, GKI 5.15 ptrace)
+  - [`ravindu644/Droidspaces-OSS`](https://github.com/ravindu644/Droidspaces-OSS) (KMI-safe `CONFIG_SYSVIPC` kABI patch)
+  - [`trivl-dev/nuwa-gki-ksu-susfs`](https://github.com/trivl-dev/nuwa-gki-ksu-susfs) (offline KMI ABI CRC verification design)
+  - [`vc-teahouse/Baseband-guard`](https://github.com/vc-teahouse/Baseband-guard), [`KernelSU-Next/KernelSU-Next`](https://github.com/KernelSU-Next/KernelSU-Next), [`osm0sis/AnyKernel3`](https://github.com/osm0sis/AnyKernel3)
+  - [`KonaBess-Next/KonaBess-Next`](https://github.com/KonaBess-Next/KonaBess-Next) & [`meltingscales/ayn-thor-root-guide`](https://github.com/meltingscales/ayn-thor-root-guide)
