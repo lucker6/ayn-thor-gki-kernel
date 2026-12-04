@@ -117,7 +117,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl flex gawk git \
+            bc bison build-essential ccache cpio curl dwarves flex gawk git \
             kmod libelf-dev libssl-dev lld llvm python3 tar xz-utils zip
 
       - name: Setup ccache

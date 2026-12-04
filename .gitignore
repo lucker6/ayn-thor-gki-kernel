@@ -10,8 +10,9 @@ AnyKernel3/
 *.ko
 *.log
 
-# Local prompt & device dumps (keep device/ directory tracked via .gitkeep if needed)
+# Local prompts & device dumps (keep device/ directory tracked via .gitkeep if needed)
 GEMINI_PROMPT.md
+CLAUDE_PROMPT.txt
 device/*.img
 device/*.gz
 device/*.txt
