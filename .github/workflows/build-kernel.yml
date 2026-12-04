@@ -9,9 +9,9 @@ on:
         default: "android13-5.15-lts"
         type: string
       clang_version:
-        description: "AOSP Clang directory on googlesource main (e.g. clang-r547379 = Clang 20, clang-r536225 = Clang 19)"
+        description: "AOSP Clang version (default: clang-r450784e on master-kernel-build-2022, exact Google android13-5.15 CFI toolchain)"
         required: false
-        default: "clang-r547379"
+        default: "clang-r450784e"
         type: string
       enable_ntsync:
         description: "Enable /dev/ntsync driver (Winlator / DroidDeck / Wine)"
@@ -123,7 +123,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ayn-thor-gki-5.15-${{ inputs.kernel_branch || 'android13-5.15-lts' }}
+          key: ayn-thor-gki-5.15-${{ inputs.kernel_branch || 'android13-5.15-lts' }}-${{ inputs.clang_version || 'clang-r450784e' }}
           max-size: 2G
 
       - name: Shallow clone AOSP common-android13-5.15-lts
@@ -136,9 +136,9 @@ jobs:
 
       - name: Download AOSP prebuilt Clang toolchain
         run: |
-          REQ_CLANG="${{ inputs.clang_version || 'clang-r547379' }}"
+          REQ_CLANG="${{ inputs.clang_version || 'clang-r450784e' }}"
           if [ "$REQ_CLANG" = "auto" ]; then
-            REQ_CLANG="clang-r547379"
+            REQ_CLANG="clang-r450784e"
           fi
           case "$REQ_CLANG" in
             clang-*) ;;
@@ -146,8 +146,14 @@ jobs:
           esac
           echo "Resolved AOSP Clang version: ${REQ_CLANG}"
 
+          if [ "$REQ_CLANG" = "clang-r450784e" ]; then
+            CLANG_BRANCH="master-kernel-build-2022"
+          else
+            CLANG_BRANCH="main"
+          fi
+
           mkdir -p toolchain
-          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${REQ_CLANG}.tar.gz"
+          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/${CLANG_BRANCH}/${REQ_CLANG}.tar.gz"
           echo "Downloading ${CLANG_URL}..."
           for attempt in 1 2 3; do
             rm -rf toolchain/* clang.tar.gz
