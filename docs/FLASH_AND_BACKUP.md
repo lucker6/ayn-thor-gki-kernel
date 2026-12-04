@@ -81,12 +81,15 @@ Choose **one** of these two methods:
   2. Flash it using **Kernel Flasher** or **Horizon Kernel Flasher** (select active slot `boot_a`).
   3. Reboot.
 
-### 3.2 Install KernelSU-Next Manager & `ayn-thor-tuner.zip`
+### 3.2 Install KernelSU-Next Manager, `zram-lkm` (LZ4KD) & `ayn-thor-tuner.zip`
 
 1. Install the official **KernelSU-Next Manager** APK from `KernelSU-Next/KernelSU-Next` GitHub Releases.
 2. Open KernelSU-Next Manager and confirm status shows **Working** (GKI / Kprobes).
-3. Copy `ayn-thor-tuner.zip` (from the GitHub Actions artifacts) to `/sdcard/Download/`.
-4. In KernelSU-Next Manager: **Modules -> Install -> select `ayn-thor-tuner.zip` -> Reboot**.
+3. Copy `ayn-thor-tuner.zip` and `zram-lkm-v0.1.6-android13-5.15-arm64.zip` (both bundled in the GitHub Actions artifacts) to `/sdcard/Download/`.
+4. In KernelSU-Next Manager: **Modules -> Install**:
+   - Install `zram-lkm-v0.1.6-android13-5.15-arm64.zip` (optional, adds `lz4kd`/`lz4k` ZRAM compressors as KMI-safe `.ko` modules via `misaka5202/zram-lkm`).
+   - Install `ayn-thor-tuner.zip` (automatically detects and activates `lz4kd` if `zram-lkm` is installed, otherwise falls back to built-in LZ4 1.10.0 + `lz4armv8`).
+5. **Reboot**.
 
 ### 3.3 Optional Gaming Profile (OFF by Default)
 

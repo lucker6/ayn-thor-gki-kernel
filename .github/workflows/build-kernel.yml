@@ -195,6 +195,7 @@ jobs:
       - name: Run strict KMI & .config verification gate
         run: |
           bash scripts/verify_kmi_and_config.sh "${PWD}/out"
+          python3 scripts/verify_kmi_abi.py --kernel-src "${PWD}/kernel_src" --out-dir "${PWD}/out" --strict
           UTS_RELEASE="$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' out/include/generated/utsrelease.h)"
           echo "UTS_RELEASE=${UTS_RELEASE}" >> "$GITHUB_ENV"
 
@@ -214,12 +215,16 @@ jobs:
           echo "AK3_ZIP=${AK3_ZIP}" >> "$GITHUB_ENV"
           ls -lh artifacts/
 
-      - name: Package KernelSU companion module (ayn-thor-tuner.zip)
+      - name: Package KernelSU companion module (ayn-thor-tuner.zip) & fetch zram-lkm
         run: |
           chmod +x companion/ayn-thor-tuner/*.sh
           mkdir -p artifacts
           (cd companion/ayn-thor-tuner && zip -r9 ../../artifacts/ayn-thor-tuner.zip .)
-          ls -lh artifacts/ayn-thor-tuner.zip
+          echo "Fetching verified misaka5202/zram-lkm (android13-5.15-arm64) prebuilt LKM module..."
+          curl -fsSL \
+            "https://github.com/misaka5202/zram-lkm/releases/download/v0.1.6/zram-lkm-v0.1.6-android13-5.15-arm64.zip" \
+            -o artifacts/zram-lkm-v0.1.6-android13-5.15-arm64.zip
+          ls -lh artifacts/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -229,6 +234,7 @@ jobs:
             artifacts/AnyKernel3-AYN-Thor-*.zip
             artifacts/Image
             artifacts/ayn-thor-tuner.zip
+            artifacts/zram-lkm-v0.1.6-android13-5.15-arm64.zip
             artifacts/defconfig.final
           retention-days: 30
 
