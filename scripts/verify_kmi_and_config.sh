@@ -73,6 +73,7 @@ check_eq "CONFIG_SHADOW_CALL_STACK" "y"
 check_eq "CONFIG_HZ" "250"
 check_eq "CONFIG_LTO_CLANG_THIN" "y"
 check_not_set "CONFIG_HZ_1000"
+check_not_set "CONFIG_MODULE_SIG_FORCE"
 check_not_set "CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS"
 
 echo "--- 3. Checking Core Gaming, Memory & Streaming Features ---"

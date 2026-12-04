@@ -15,6 +15,8 @@ CONFIG_SHADOW_CALL_STACK=y
 CONFIG_HZ=250
 CONFIG_HZ_250=y
 # CONFIG_HZ_1000 is not set
+# Ensure stock vendor_dlkm modules (e.g. qca_cld3_kiwi_v2, rfkill) load cleanly on boot-only GKI builds
+# CONFIG_MODULE_SIG_FORCE is not set
 CONFIG_LTO_CLANG_THIN=y
 # CONFIG_LTO_CLANG_FULL is not set
 CONFIG_ARM64_LSE_ATOMICS=y

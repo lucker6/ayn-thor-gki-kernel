@@ -28,13 +28,15 @@ echo " 2. Stock vendor_dlkm Module Health (KMI Check)"
 echo "-----------------------------------------------------------------"
 MOD_COUNT=$(lsmod | tail -n +2 | wc -l)
 echo "Loaded modules   : ${MOD_COUNT}"
-for m in msm_kgsl sched_walt cnss2; do
+for m in msm_kgsl sched_walt cnss2 qca_cld3_kiwi_v2 rfkill; do
     if lsmod | grep -q "^${m} "; then
         echo "  [OK] ${m} loaded"
     else
         echo "  [CHECK] ${m} not matched by exact name (check lsmod manually)"
     fi
 done
+echo "Prime cpuinfo_max: $(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null || echo N/A) kHz"
+echo "Prime scaling_max: $(cat /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || echo N/A) kHz"
 
 echo ""
 echo "-----------------------------------------------------------------"
