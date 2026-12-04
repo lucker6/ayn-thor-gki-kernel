@@ -9,9 +9,9 @@ on:
         default: "android13-5.15-lts"
         type: string
       clang_version:
-        description: "AOSP Clang version ('auto' = read from build.config.constants, or e.g. clang-r547379)"
+        description: "AOSP Clang directory on googlesource main (e.g. clang-r547379 = Clang 20, clang-r536225 = Clang 19)"
         required: false
-        default: "auto"
+        default: "clang-r547379"
         type: string
       enable_ntsync:
         description: "Enable /dev/ntsync driver (Winlator / DroidDeck / Wine)"
@@ -112,25 +112,20 @@ jobs:
 
       - name: Download AOSP prebuilt Clang toolchain
         run: |
-          REQ_CLANG="${{ inputs.clang_version || 'auto' }}"
+          REQ_CLANG="${{ inputs.clang_version || 'clang-r547379' }}"
           if [ "$REQ_CLANG" = "auto" ]; then
-            if [ -f kernel_src/build.config.constants ]; then
-              REQ_CLANG="$(sed -n 's/^CLANG_VERSION=//p' kernel_src/build.config.constants | head -n 1)"
-            fi
+            REQ_CLANG="clang-r547379"
           fi
-          REQ_CLANG="${REQ_CLANG:-clang-r450784e}"
+          case "$REQ_CLANG" in
+            clang-*) ;;
+            *) REQ_CLANG="clang-${REQ_CLANG}" ;;
+          esac
           echo "Resolved AOSP Clang version: ${REQ_CLANG}"
 
           mkdir -p toolchain
           CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${REQ_CLANG}.tar.gz"
           echo "Downloading ${CLANG_URL}..."
-          if curl -fsSL "$CLANG_URL" | tar -xz -C toolchain; then
-            echo "Downloaded AOSP ${REQ_CLANG} successfully."
-          else
-            echo "Fallback: trying android13-release branch for ${REQ_CLANG}..."
-            FALLBACK_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android13-release/${REQ_CLANG}.tar.gz"
-            curl -fsSL "$FALLBACK_URL" | tar -xz -C toolchain
-          fi
+          curl -fsSL "$CLANG_URL" | tar -xz -C toolchain
 
           echo "${PWD}/toolchain/bin" >> "$GITHUB_PATH"
           "${PWD}/toolchain/bin/clang" --version
