@@ -1,0 +1,2 @@
+# ARM Cortex-A715 Erratum #2645198 (mprotect X->NX ESR_ELx/FAR_ELx corruption workaround).
+CONFIG_ARM64_ERRATUM_2645198=y

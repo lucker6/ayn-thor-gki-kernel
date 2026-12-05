@@ -1,298 +1,406 @@
-name: Build AYN Thor GKI 5.15 Kernel (android13-8)
+name: Build AYN Thor GKI kernel (fast CI)
 
 on:
   workflow_dispatch:
     inputs:
       kernel_branch:
-        description: "AOSP common kernel branch (must stay android13-5.15* for android13-8 KMI)"
-        required: false
+        description: "ACK branch (android13-5.15-lts = 5.15.227; android13-5.15 = 5.15.223)"
         default: "android13-5.15-lts"
+        type: choice
+        options: [android13-5.15-lts, android13-5.15]
+      ack_commit:
+        description: "Pinned ACK commit (full SHA, must be on kernel_branch)"
+        default: "f8168587f2fec578fb53950a5b960c50eb7f2ded"
         type: string
       clang_version:
-        description: "AOSP Clang version (default: clang-r450784e on master-kernel-build-2022, exact Google android13-5.15 CFI toolchain)"
-        required: false
-        default: "clang-r450784e"
+        description: "AOSP Clang (r639965 = Clang 24.0.1, tested; fallback r614150 = 23.0.1; r450784e = stock 14.0.7)"
+        default: "r639965"
+        type: choice
+        options: [r639965, r614150, r596125, r584948, r547379, r450784e]
+      ayn_compat:
+        description: "AYN stock-module compatibility: none | mmc | full"
+        default: "full"
+        type: choice
+        options: [none, mmc, full]
+      wakeup_include:
+        description: "Header for wakeup.c (only for ayn_compat=full)"
+        default: "linux/gpio.h"
         type: string
-      enable_ntsync:
-        description: "Enable /dev/ntsync driver (Winlator / DroidDeck / Wine)"
-        required: false
-        default: true
-        type: boolean
-      enable_sysvipc:
-        description: "Enable KMI-safe CONFIG_SYSVIPC + container namespaces"
-        required: false
-        default: true
-        type: boolean
-      enable_usbhid_1000hz:
-        description: "Set default usbhid.jspoll=1 (1000 Hz wired controllers)"
-        required: false
-        default: true
-        type: boolean
-      enable_gki_ptrace:
-        description: "Apply WildKernels GKI 5.15 ptrace fix (Wine/FEX/Winlator)"
-        required: false
-        default: true
-        type: boolean
-      enable_lz4_armv8:
-        description: "Opt-in: LZ4 1.10.0 + lz4armv8 (NOTE: alters LZ4_* KMI CRCs; default false in favor of KMI-safe zram-lkm)"
-        required: false
-        default: false
-        type: boolean
-      enable_wild_perf:
-        description: "Apply KMI-safe ARM64 mem/clear_page/F2FS patches (WildKernels)"
-        required: false
-        default: true
-        type: boolean
-      enable_zram_multi_comp:
-        description: "Enable ZRAM multi-comp (lz4 + zstd recompression if in tree)"
-        required: false
-        default: true
-        type: boolean
-      enable_adios_io:
-        description: "Opt-in: patch ADIOS I/O scheduler (fails loudly if upstream has no 5.15 patch)"
-        required: false
-        default: false
-        type: boolean
-      enable_bbrv3:
-        description: "Apply Google BBRv3 backport for android13-5.15-lts (WildKernels)"
-        required: false
-        default: true
-        type: boolean
-      enable_rcu_lazy:
-        description: "Enable CONFIG_RCU_LAZY (if supported by LTS tree)"
-        required: false
-        default: true
-        type: boolean
-      enable_bbg:
-        description: "Enable Baseband-Guard (vc-teahouse/Baseband-guard)"
-        required: false
-        default: true
-        type: boolean
-      enable_ksu_next:
-        description: "Enable KernelSU-Next (Kprobes GKI 2.0)"
-        required: false
-        default: true
-        type: boolean
-      vanilla_gki_test:
-        description: "Diagnostic: build pure vanilla AOSP gki_defconfig (zero patches) for boot isolation"
-        required: false
+      kernelsu:
+        description: "KernelSU-Next built in: none | next (pinned v3.4.2, tested)"
+        default: "next"
+        type: choice
+        options: [none, next]
+      ntsync:
+        description: "NTSync driver + 2026 mainline fixes (patches/ntsync): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      mglru:
+        description: "MGLRU enabled at boot (configs/mglru.fragment): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      bbg:
+        description: "Baseband-guard LSM (pinned 48d9fdea): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      zstd:
+        description: "zstd 1.5.7 library from v6.15 (patches/zstd): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      zram_recomp:
+        description: "zram recompression, zram/zsmalloc built in (patches/zram): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      erratum_2645198:
+        description: "ARM Cortex-A715 Erratum #2645198 workaround (mprotect X->NX, KMI-neutral): off | on"
+        default: "on"
+        type: choice
+        options: ["off", "on"]
+      lz4:
+        description: "LZ4 v1.11.1 (unmerged v3 series; measured no zram gain): off | on"
+        default: "off"
+        type: choice
+        options: ["off", "on"]
+      crc_only:
+        description: "Fast mode: compile objects only (no vmlinux link), gate on .symversions CRCs"
         default: false
         type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.clang_version }}-${{ inputs.ack_commit }}-${{ inputs.erratum_2645198 }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  build-kernel:
-    name: Build GKI 5.15 (android13-8) + Companion Module
+  build:
     runs-on: ubuntu-24.04
-
+    timeout-minutes: 120
     env:
       ARCH: arm64
-      SUBARCH: arm64
       LLVM: "1"
       LLVM_IAS: "1"
-      KBUILD_BUILD_USER: ayn-thor
-      KBUILD_BUILD_HOST: github-actions
-      ENABLE_NTSYNC: ${{ inputs.enable_ntsync != false }}
-      ENABLE_SYSVIPC: ${{ inputs.enable_sysvipc != false }}
-      ENABLE_USBHID_1000HZ: ${{ inputs.enable_usbhid_1000hz != false }}
-      ENABLE_GKI_PTRACE: ${{ inputs.enable_gki_ptrace != false }}
-      ENABLE_LZ4_ARMV8: ${{ inputs.enable_lz4_armv8 == true }}
-      ENABLE_WILD_PERF: ${{ inputs.enable_wild_perf != false }}
-      ENABLE_ZRAM_MULTI_COMP: ${{ inputs.enable_zram_multi_comp != false }}
-      ENABLE_ADIOS_IO: ${{ inputs.enable_adios_io == true }}
-      ENABLE_BBRV3: ${{ inputs.enable_bbrv3 != false }}
-      ENABLE_RCU_LAZY: ${{ inputs.enable_rcu_lazy != false }}
-      ENABLE_BBG: ${{ inputs.enable_bbg != false }}
-      ENABLE_KSU_NEXT: ${{ inputs.enable_ksu_next != false }}
-      VANILLA_GKI_TEST: ${{ inputs.vanilla_gki_test == true }}
-
+      BRANCH: android13-5.15
+      KMI_GENERATION: "8"
+      KCFLAGS: "-D__ANDROID_COMMON_KERNEL__"
+      KBUILD_BUILD_USER: build-user
+      KBUILD_BUILD_HOST: build-host
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESSION: "true"
+      CCACHE_COMPRESSIONLEVEL: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_SLOPPINESS: "time_macros,include_file_mtime,include_file_ctime,file_stat_matches"
+      THINLTO_CACHE: ${{ github.workspace }}/.thinlto-cache
+      ACK_CACHE_DIR: ${{ github.workspace }}/ack-src
+      KSRC: ${{ github.workspace }}/kernel
+      KOUT: ${{ github.workspace }}/out
     steps:
-      - name: Free runner disk space
-        run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
+      - uses: actions/checkout@v4
 
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Restore toolchain, ACK source, ccache and ThinLTO caches
+        id: caches_prep
+        run: echo "Preparing cache restore"
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl dwarves flex gawk git \
-            kmod libelf-dev libssl-dev lld llvm python3 tar xz-utils zip
-
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+      - name: Cache toolchain (slimmed)
+        id: tc
+        uses: actions/cache@v4
         with:
-          key: ayn-thor-gki-5.15-${{ inputs.kernel_branch || 'android13-5.15-lts' }}-${{ inputs.clang_version || 'clang-r450784e' }}
-          max-size: 2G
+          path: toolchain
+          key: clang-${{ inputs.clang_version }}-slim-v1
 
-      - name: Shallow clone AOSP common-android13-5.15-lts
+      - name: Cache ACK source (pinned commit)
+        id: ack
+        uses: actions/cache@v4
+        with:
+          path: ack-src
+          key: ack-${{ inputs.ack_commit }}-v1
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-
+            ccache-
+
+      - name: Restore ThinLTO incremental link cache
+        id: thinlto
+        uses: actions/cache/restore@v4
+        with:
+          path: .thinlto-cache
+          key: thinlto-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-${{ github.run_id }}
+          restore-keys: |
+            thinlto-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-
+            thinlto-
+
+      - name: Setup host packages, swap safety margin, ACK and toolchain (parallel)
         run: |
-          BRANCH="${{ inputs.kernel_branch || 'android13-5.15-lts' }}"
-          echo "Cloning AOSP kernel/common branch: ${BRANCH}"
-          git clone --depth=1 --branch "${BRANCH}" \
-            https://android.googlesource.com/kernel/common kernel_src
-          echo "KERNEL_SHA=$(git -C kernel_src rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          echo "${{ inputs.ack_commit }}" | grep -qE '^[0-9a-f]{40}$' || { echo "ack_commit must be a full SHA"; exit 1; }
 
-      - name: Download AOSP prebuilt Clang toolchain
-        run: |
-          REQ_CLANG="${{ inputs.clang_version || 'clang-r450784e' }}"
-          if [ "$REQ_CLANG" = "auto" ]; then
-            REQ_CLANG="clang-r450784e"
-          fi
-          case "$REQ_CLANG" in
-            clang-*) ;;
-            *) REQ_CLANG="clang-${REQ_CLANG}" ;;
-          esac
-          echo "Resolved AOSP Clang version: ${REQ_CLANG}"
-
-          if [ "$REQ_CLANG" = "clang-r450784e" ]; then
-            CLANG_BRANCH="master-kernel-build-2022"
-          else
-            CLANG_BRANCH="main"
-          fi
-
-          mkdir -p toolchain
-          CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/${CLANG_BRANCH}/${REQ_CLANG}.tar.gz"
-          echo "Downloading ${CLANG_URL}..."
-          for attempt in 1 2 3; do
-            rm -rf toolchain/* clang.tar.gz
-            if curl -fsSL --retry 3 --retry-delay 5 "$CLANG_URL" -o clang.tar.gz && tar -xzf clang.tar.gz -C toolchain; then
-              rm -f clang.tar.gz
-              break
+          # Free disk only when needed (<30G free) and add 16G swap safety margin (ThinLTO --thinlto-jobs=2 uses ~9G RAM).
+          (
+            avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+            if [ "$avail_gb" -lt 30 ]; then
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
             fi
-            echo "Attempt ${attempt} failed, retrying..."
-            sleep 5
-          done
-          test -x "${PWD}/toolchain/bin/clang"
+            sudo swapoff -a || true
+            sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2
+            sudo mkswap /swapfile2 >/dev/null && sudo swapon /swapfile2
+          ) &
+          pid_sys=$!
 
-          echo "${PWD}/toolchain/bin" >> "$GITHUB_PATH"
-          "${PWD}/toolchain/bin/clang" --version
+          # Install minimal host build packages (no llvm/lld/build-essential: we use AOSP Clang).
+          (
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends \
+              bc bison flex cpio kmod libelf-dev libssl-dev dwarves ccache lz4 pigz python3 rsync
+          ) &
+          pid_apt=$!
 
-      - name: Apply modular patch pipeline (01..05)
-        run: |
-          if [ "$VANILLA_GKI_TEST" = "true" ]; then
-            echo "VANILLA_GKI_TEST=true: skipping all custom patches (only cleaning setlocalversion)."
-            sed -i 's/echo "-dirty"/# suppressed -dirty/' kernel_src/scripts/setlocalversion
-            sed -i 's/echo "+"/# suppressed +/' kernel_src/scripts/setlocalversion
-            : > "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
-          else
-            chmod +x scripts/*.sh patches/*/*.sh
-            bash scripts/apply_patches.sh "${PWD}/kernel_src"
+          # Fetch ACK pinned commit on cache miss.
+          pid_ack=""
+          if [ "${{ steps.ack.outputs.cache-hit }}" != "true" ]; then
+            (
+              git init -q "$ACK_CACHE_DIR"
+              git -C "$ACK_CACHE_DIR" fetch -q --depth=1 https://android.googlesource.com/kernel/common "${{ inputs.ack_commit }}"
+              git -C "$ACK_CACHE_DIR" checkout -q FETCH_HEAD
+              test "$(git -C "$ACK_CACHE_DIR" rev-parse HEAD)" = "${{ inputs.ack_commit }}"
+              git -C "$ACK_CACHE_DIR" fetch -q --shallow-since="$(git -C "$ACK_CACHE_DIR" log -1 --format=%cI HEAD)" \
+                https://android.googlesource.com/kernel/common "refs/heads/${{ inputs.kernel_branch }}:refs/remotes/ack/branch"
+              git -C "$ACK_CACHE_DIR" merge-base --is-ancestor HEAD ack/branch || { echo "ack_commit not on ${{ inputs.kernel_branch }}"; exit 1; }
+            ) &
+            pid_ack=$!
           fi
 
-      - name: Configure kernel (gki_defconfig + AYN Thor fragment)
-        run: |
-          mkdir -p out
-          make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          # Wait for apt (provides pigz) before streaming toolchain on cache miss.
+          wait "$pid_apt"
 
-          if [ "$VANILLA_GKI_TEST" = "true" ]; then
-            cat << 'EOF' > "${PWD}/out/vanilla.fragment"
-          CONFIG_LOCALVERSION="-android13-8"
-          # CONFIG_LOCALVERSION_AUTO is not set
-          CONFIG_LTO_CLANG_THIN=y
-          # CONFIG_LTO_CLANG_FULL is not set
-          CONFIG_MODULE_SCMVERSION=y
-          CONFIG_I2C_CHARDEV=y
+          pid_tc=""
+          if [ "${{ steps.tc.outputs.cache-hit }}" != "true" ]; then
+            bash scripts/fetch_toolchain.sh "${{ inputs.clang_version }}" "$PWD/toolchain" &
+            pid_tc=$!
+          fi
+
+          wait "$pid_sys"
+          [ -n "$pid_ack" ] && wait "$pid_ack"
+          [ -n "$pid_tc" ] && wait "$pid_tc"
+
+          # Isolate working kernel tree from pristine cached ack-src.
+          rm -rf "$KSRC"
+          cp -a --reflink=auto "$ACK_CACHE_DIR" "$KSRC"
+          mkdir -p "$CCACHE_DIR" "$THINLTO_CACHE"
+          cat > "$CCACHE_DIR/ccache.conf" <<EOF
+          max_size = 4G
+          compression = true
+          compression_level = 1
+          hash_dir = false
+          base_dir = ${GITHUB_WORKSPACE}
+          sloppiness = time_macros,include_file_mtime,include_file_ctime,file_stat_matches
           EOF
-            KCONFIG_CONFIG="${PWD}/out/.config" \
-              kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
-              "${PWD}/out/.config" \
-              "${PWD}/out/vanilla.fragment"
-          else
-            # Merge static AYN Thor fragment + dynamic patch-group fragment
-            KCONFIG_CONFIG="${PWD}/out/.config" \
-              kernel_src/scripts/kconfig/merge_config.sh -m -O "${PWD}/out" \
-              "${PWD}/out/.config" \
-              "${PWD}/configs/ayn_thor_gki.fragment" \
-              "${PWD}/kernel_src/.ayn_thor_dynamic.fragment"
+          echo "$PWD/toolchain/bin" >> "$GITHUB_PATH"
+          echo "ACK_SHA=$(git -C "$KSRC" rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          git -C "$KSRC" log -1 --format='ACK HEAD: %H %s'
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' "$KSRC/Makefile"
+          "$PWD/toolchain/bin/clang" --version | head -1
+          pahole --version
+          df -h /; free -h; nproc
+
+      - name: Apply AYN compat, ThinLTO cache/jobs and parallel pahole
+        run: |
+          set -euo pipefail
+          mkdir -p "$THINLTO_CACHE"
+          bash scripts/apply_compat.sh "$KSRC" "${{ inputs.ayn_compat }}" "${{ inputs.wakeup_include }}"
+
+          # Zero-quality-loss CI speedups:
+          # 1. --thinlto-jobs=2 keeps vmlinux link peak RSS ~9 GB (zero swap thrashing on 16 GB runner)
+          # 2. --thinlto-cache-dir reuses LLVM ThinLTO codegen objects across runs (bit-identical output)
+          grep -q '^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$' "$KSRC/Makefile"
+          sed -i "s|^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$|&\nKBUILD_LDFLAGS += --thinlto-jobs=2 --thinlto-cache-dir=${THINLTO_CACHE} --thinlto-cache-policy=cache_size_bytes=2g:prune_after=7d|" "$KSRC/Makefile"
+          grep -n 'thinlto' "$KSRC/Makefile"
+
+          # 3. Enable parallel BTF encoding in pahole while keeping all upstream pahole-flags.sh options.
+          if pahole --help 2>&1 | grep -qE '(^|[[:space:]])-j\b'; then
+            sed -i 's|^echo \${extra_paholeopt}$|extra_paholeopt="${extra_paholeopt} -j$(nproc)"\necho ${extra_paholeopt}|' "$KSRC/scripts/pahole-flags.sh"
+            echo "[ci] pahole flags: $(PAHOLE=pahole sh "$KSRC/scripts/pahole-flags.sh")"
           fi
 
-          make -C kernel_src O="${PWD}/out" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          git -C "$KSRC" add -A
+          git -C "$KSRC" -c user.name=ci -c user.email=ci@localhost commit -qam "AYN compat and CI link tuning" || true
 
-      - name: Compile GKI kernel Image (ThinLTO + ccache)
+      - name: Configure (gki_defconfig + features) and config gate
         run: |
-          NPROC="$(nproc)"
-          echo "Building kernel with ${NPROC} parallel jobs..."
-          make -C kernel_src O="${PWD}/out" -j"${NPROC}" \
-            ARCH=arm64 \
-            LLVM=1 \
-            LLVM_IAS=1 \
-            CC="ccache clang" \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            Image
+          set -euo pipefail
+          make -C "$KSRC" O="$KOUT" gki_defconfig
+          cp "$KOUT/.config" gki_defconfig.config
 
-          test -f out/arch/arm64/boot/Image
-
-      - name: Run strict KMI & .config verification gate
-        run: |
-          if [ "$VANILLA_GKI_TEST" != "true" ]; then
-            bash scripts/verify_kmi_and_config.sh "${PWD}/out"
+          FRAGS=(configs/thor.fragment)
+          if [ "${{ inputs.kernelsu }}" = next ]; then
+            bash scripts/add_kernelsu.sh "$KSRC" 4c706b5938665866ebe16944a481a7b91e3396af
+            FRAGS+=(configs/kernelsu.fragment)
           fi
-          python3 scripts/verify_kmi_abi.py --kernel-src "${PWD}/kernel_src" --out-dir "${PWD}/out" --strict
-          UTS_RELEASE="$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' out/include/generated/utsrelease.h)"
-          echo "UTS_RELEASE=${UTS_RELEASE}" >> "$GITHUB_ENV"
+          if [ "${{ inputs.ntsync }}" = on ]; then
+            bash scripts/apply_patches.sh "$KSRC" patches/ntsync
+            FRAGS+=(configs/ntsync.fragment)
+          fi
+          if [ "${{ inputs.mglru }}" = on ]; then
+            FRAGS+=(configs/mglru.fragment)
+          fi
+          if [ "${{ inputs.bbg }}" = on ]; then
+            bash scripts/add_bbg.sh "$KSRC" 48d9fdea643bcb41d204541400e9d8656b97a54f
+            FRAGS+=(configs/bbg.fragment)
+          fi
+          if [ "${{ inputs.zstd }}" = on ]; then
+            bash scripts/add_zstd.sh "$KSRC" patches/zstd
+          fi
+          if [ "${{ inputs.lz4 }}" = on ]; then
+            bash scripts/add_lz4.sh "$KSRC" patches/lz4
+          fi
+          if [ "${{ inputs.zram_recomp }}" = on ]; then
+            bash scripts/apply_patches.sh "$KSRC" patches/zram
+            FRAGS+=(configs/zram.fragment)
+          fi
+          if [ "${{ inputs.erratum_2645198 }}" = on ]; then
+            bash scripts/apply_patches.sh "$KSRC" patches/erratum_2645198
+            FRAGS+=(configs/erratum_2645198.fragment)
+          fi
 
-      - name: Package AnyKernel3 flashable ZIP
+          git -C "$KSRC" add -A
+          git -C "$KSRC" -c user.name=ci -c user.email=ci@localhost commit -qm "features" || true
+
+          "$KSRC/scripts/kconfig/merge_config.sh" -m -O "$KOUT" "$KOUT/.config" "${FRAGS[@]}"
+          make -C "$KSRC" O="$KOUT" olddefconfig
+          cp "$KOUT/.config" final.config
+          python3 -I scripts/check_config.py --base gki_defconfig.config --final final.config \
+            $(printf -- '--fragment %s ' "${FRAGS[@]}") --allowlist configs/allowlist.txt | tee config_gate.txt
+          make -C "$KSRC" O="$KOUT" -s kernelrelease | tee kernelrelease.txt
+
+      - name: Start resource monitor
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          cp -f anykernel/anykernel.sh AnyKernel3/anykernel.sh
-          cp -f out/arch/arm64/boot/Image AnyKernel3/Image
+          nohup bash -c 'while sleep 30; do
+            echo "[res] $(date -u +%H:%M:%S) $(LC_ALL=C free -m | awk "/Mem:/{print \"mem_used=\"\$3\"M avail=\"\$7\"M\"} /Swap:/{print \"swap_used=\"\$3\"M\"}" | tr "\n" " ") disk_free=$(df -BG --output=avail / | tail -1 | tr -d " ") top=$(ps -eo rss,comm --sort=-rss | sed -n 2p | tr -s " ")"
+          done' > "$GITHUB_WORKSPACE/res.log" 2>&1 &
+          echo started
 
-          mkdir -p artifacts
-          cp -f out/arch/arm64/boot/Image artifacts/Image
-          cp -f out/.config artifacts/defconfig.final
-
-          AK3_ZIP="artifacts/AnyKernel3-AYN-Thor-${UTS_RELEASE}.zip"
-          (cd AnyKernel3 && zip -r9 "../${AK3_ZIP}" . -x '*.git*')
-          echo "AK3_ZIP=${AK3_ZIP}" >> "$GITHUB_ENV"
-          ls -lh artifacts/
-
-      - name: Package KernelSU companion module (ayn-thor-tuner.zip) & fetch zram-lkm
+      - name: Compile objects only (CRC mode, no link)
+        if: inputs.crc_only
         run: |
-          chmod +x companion/ayn-thor-tuner/*.sh
-          mkdir -p artifacts
-          (cd companion/ayn-thor-tuner && zip -r9 ../../artifacts/ayn-thor-tuner.zip .)
-          echo "Fetching verified misaka5202/zram-lkm (android13-5.15-arm64) prebuilt LKM module..."
-          curl -fsSL \
-            "https://github.com/misaka5202/zram-lkm/releases/download/v0.1.6/zram-lkm-v0.1.6-android13-5.15-arm64.zip" \
-            -o artifacts/zram-lkm-v0.1.6-android13-5.15-arm64.zip
-          ls -lh artifacts/
+          set -euo pipefail
+          JOBS=$(($(nproc) + 1))
+          echo 1000 > /proc/self/oom_score_adj
+          DIRS=""
+          for d in init usr kernel certs mm fs ipc security crypto block drivers sound net lib virt arch/arm64; do
+            [ -d "$KSRC/$d" ] && DIRS="$DIRS $d/"
+          done
+          sudo -E systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=infinity \
+            --uid="$(id -u)" --gid="$(id -g)" -- \
+            env PATH="$PATH" HOME="$HOME" nice -n 15 \
+            make -C "$KSRC" O="$KOUT" -j"$JOBS" CC="ccache clang" $DIRS > build.log 2>&1 \
+            || { tail -n 80 build.log; exit 1; }
+          python3 -I scripts/crc_from_symversions.py --out "$KOUT" --dest "$KOUT/symversions.symvers"
+          echo "SYMVERS=$KOUT/symversions.symvers" >> "$GITHUB_ENV"
+          ccache -s | head -n 16
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - name: Pre-check changed code (make -k)
+        if: ${{ !inputs.crc_only }}
+        run: |
+          JOBS=$(($(nproc) + 1))
+          bash scripts/precheck_changed.sh "$KSRC" "$KOUT" "${{ inputs.ack_commit }}" \
+            -j"$JOBS" CC="ccache clang"
+
+      - name: Build kernel Image (ThinLTO + ccache + ThinLTO cache)
+        if: ${{ !inputs.crc_only }}
+        run: |
+          set -euo pipefail
+          JOBS=$(($(nproc) + 1))
+          echo 1000 > /proc/self/oom_score_adj
+          ccache -z || true
+          t0=$(date +%s)
+          ( while sleep 60; do tail -n 1 res.log 2>/dev/null; tail -n 1 build.log 2>/dev/null | cut -c1-100; done ) &
+          MON=$!
+          sudo -E systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=infinity \
+            --uid="$(id -u)" --gid="$(id -g)" -- \
+            env PATH="$PATH" HOME="$HOME" nice -n 15 \
+            make -C "$KSRC" O="$KOUT" -j"$JOBS" CC="ccache clang" Image > build.log 2>&1 \
+            || { kill $MON 2>/dev/null || true; tail -n 80 build.log; tail -n 10 res.log; exit 1; }
+          kill $MON 2>/dev/null || true
+          t1=$(date +%s)
+          echo "BUILD_SECONDS=$((t1 - t0))" | tee -a "$GITHUB_ENV"
+          echo "Kernel build finished in $((t1 - t0))s"
+          tail -n 25 build.log
+          tail -n 5 res.log
+          test -f "$KOUT/arch/arm64/boot/Image"
+          test -s "$KOUT/vmlinux.symvers"
+          echo "SYMVERS=$KOUT/vmlinux.symvers" >> "$GITHUB_ENV"
+          ccache -s | head -n 20
+          du -sh "$CCACHE_DIR" "$THINLTO_CACHE" 2>/dev/null || true
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
         with:
-          name: ayn-thor-gki-${{ env.UTS_RELEASE }}
-          path: |
-            artifacts/AnyKernel3-AYN-Thor-*.zip
-            artifacts/Image
-            artifacts/ayn-thor-tuner.zip
-            artifacts/zram-lkm-v0.1.6-android13-5.15-arm64.zip
-            artifacts/defconfig.final
-          retention-days: 30
+          path: .ccache
+          key: ccache-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-${{ github.run_id }}
 
-      - name: Write build summary
+      - name: Save ThinLTO incremental link cache
+        if: success() && !inputs.crc_only
+        uses: actions/cache/save@v4
+        with:
+          path: .thinlto-cache
+          key: thinlto-${{ inputs.kernel_branch }}-${{ inputs.clang_version }}-${{ github.run_id }}
+
+      - name: Create boot.img and thor-tuner ZIP
+        if: ${{ !inputs.crc_only }}
+        run: |
+          set -euo pipefail
+          bash scripts/make_bootimg.sh "$KOUT/arch/arm64/boot/Image" boot.img "$PWD/avbtools"
+          bash scripts/build_tuner.sh thor-tuner-v0.2.0.zip
+
+      - name: Device CRC gate
+        run: |
+          case "${{ inputs.ayn_compat }}" in
+            none) EXPECT="--expect-failures configs/ayn_crc_deviations.txt" ;;
+            mmc)  EXPECT="--expect-failures configs/ayn_crc_deviations_wakeup.txt" ;;
+            full) EXPECT="" ;;
+          esac
+          set -o pipefail
+          python3 -I scripts/check_module_crcs.py --symvers "$SYMVERS" \
+            --ignore configs/crc_ignore.txt $EXPECT --show 60 | tee crc_gate.txt
+
+      - name: Collect outputs
+        if: always()
+        run: |
+          mkdir -p dist
+          cp -f boot.img gki_defconfig.config final.config config_gate.txt build.log precheck.log res.log kernelrelease.txt crc_gate.txt dist/ 2>/dev/null || true
+          cp -f thor-tuner-*.zip dist/ 2>/dev/null || true
+          cp -f "$KOUT/arch/arm64/boot/Image" "$KOUT/vmlinux.symvers" dist/ 2>/dev/null || true
+          (cd dist && sha256sum boot.img Image thor-tuner-*.zip 2>/dev/null > SHA256SUMS || true)
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thor-gki-${{ env.ACK_SHA }}-${{ inputs.clang_version }}-e2645198-${{ inputs.erratum_2645198 }}-${{ github.run_id }}
+          path: dist/
+          retention-days: 14
+
+      - name: Summary
+        if: always()
         run: |
           {
-            echo "## AYN Thor GKI 5.15 Build Summary"
-            echo ""
-            echo "- **UTS_RELEASE (KMI):** \`${UTS_RELEASE}\`"
-            echo "- **Upstream Commit:** \`${KERNEL_SHA}\`"
-            echo "- **NTSync (\`/dev/ntsync\`):** \`${ENABLE_NTSYNC}\`"
-            echo "- **KMI-Safe SYSVIPC:** \`${ENABLE_SYSVIPC}\`"
-            echo "- **Baseband-Guard:** \`${ENABLE_BBG}\`"
-            echo "- **KernelSU-Next:** \`${ENABLE_KSU_NEXT}\`"
-            echo "- **Artifacts:** \`AnyKernel3-AYN-Thor-${UTS_RELEASE}.zip\`, raw \`Image\`, \`ayn-thor-tuner.zip\`"
+            echo "## AYN Thor GKI Fast-CI Build"
+            echo "- ACK: \`${{ inputs.kernel_branch }}\` @ \`${ACK_SHA:-?}\`, Clang \`${{ inputs.clang_version }}\`, compat \`${{ inputs.ayn_compat }}\`, erratum_2645198 \`${{ inputs.erratum_2645198 }}\`"
+            echo "- Release: \`$(cat kernelrelease.txt 2>/dev/null)\`"
+            echo "- Kernel compile+link time: \`${BUILD_SECONDS:-?}s\`"
+            echo '```'; tail -n 3 config_gate.txt 2>/dev/null; tail -n 15 crc_gate.txt 2>/dev/null; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

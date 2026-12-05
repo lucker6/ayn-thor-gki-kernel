@@ -1,26 +1,24 @@
-# Build outputs & local artifacts
-out/
-kernel_src/
-toolchain/
-AnyKernel3/
+device/stock_modules/
+device/backup/
 *.img
-*.zip
-*.tar.gz
-*.tar.xz
 *.ko
-*.log
-
-# Local prompts & device dumps (keep device/ directory tracked via .gitkeep if needed)
-GEMINI_PROMPT.md
-CLAUDE_PROMPT.txt
-device/*.img
-device/*.gz
-device/*.txt
-
-# OS & editor files
-.DS_Store
-*.swp
-*.swo
-*~
+*.gz
+CLAUDE.md
+# may contain serial numbers / MAC addresses – keep local only
+device/baseline/getprop.txt
+device/baseline/cmdline.txt
+device/baseline/bootconfig.txt
+device/baseline/dmesg_stock.txt
+*.btf
+PLAN.md
 __pycache__/
 *.pyc
+device/baseline/mounts.txt
+builds/
+device/bench/*.txt
+GEMINI_PROMPT.md
+
+device/backup*/
+GEMINI_PROMPT.md
+CLAUDE_PROMPT.txt
+out/

@@ -1,0 +1,5 @@
+# ARM Cortex-A715 Erratum #2645198 backport for ACK android13-5.15-lts (5.15.227).
+# Upstream: https://github.com/torvalds/linux/commit/5db568e748f6fb7d0d2e1bff4c2698ad4f50b982
+# Targets Cortex-A715 (SM8550 CPUs 3-4) ESR_ELx/FAR_ELx corruption on mprotect() X->NX.
+# KMI-neutral: reuses ANDROID_RESERVED_4 in arch/arm64/tools/cpucaps so ARM64_NCAPS and
+# cpu_hwcap_keys[] CRC stay unchanged. Hugetlb hunks omitted (CONFIG_HUGETLBFS=n in GKI).

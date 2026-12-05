@@ -1,0 +1,37 @@
+From 180a232ea78003d1dc869b217b4e49106fd58e8f + 61611481f7b599e0526a3782c626b1a9deeb48bd
+Subject: ntsync: backport 2026 mainline fixes (timens monotonic timeout + zero owner validation)
+
+Combines two upstream torvalds/linux fixes for drivers/misc/ntsync.c:
+1. 180a232ea78003d1dc869b217b4e49106fd58e8f ("ntsync: Honour caller's time namespace for absolute MONOTONIC timeouts")
+2. 61611481f7b599e0526a3782c626b1a9deeb48bd ("ntsync: reject wait ioctls with zero owner")
+
+diff --git a/drivers/misc/ntsync.c b/drivers/misc/ntsync.c
+--- a/drivers/misc/ntsync.c
++++ b/drivers/misc/ntsync.c
+@@ -25,6 +25,7 @@
+ #include <linux/sched/signal.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
++#include <linux/time_namespace.h>
+ #include <uapi/linux/ntsync.h>
+ #include <linux/delay.h>
+ #include <linux/workqueue.h>
+@@ -857,6 +858,8 @@ static int ntsync_schedule(const struct ntsync_q *q, const struct ntsync_wait_ar
+ 
+ 	if (args->flags & NTSYNC_WAIT_REALTIME)
+ 		clock = CLOCK_REALTIME;
++	else
++		timeout = timens_ktime_to_host(clock, timeout);
+ 
+ 	do {
+ 		if (signal_pending(current)) {
+@@ -893,6 +896,9 @@ static int setup_wait(struct ntsync_device *dev,
+ 	if (args->pad || (args->flags & ~NTSYNC_WAIT_REALTIME))
+ 		return -EINVAL;
+ 
++	if (!args->owner)
++		return -EINVAL;
++
+ 	if (size >= sizeof(fds))
+ 		return -EINVAL;
+ 

@@ -1,0 +1,355 @@
+# Phase 0 baseline findings (2026-12-04, wireless ADB, no root)
+
+- Build: `qti/kalama/kalama:13/TKQ1.231222.001/eng.Thor.20260206.163241:user/release-keys`, build type `user`, first API level 33, slot `_a`, bootloader unlocked (orange).
+- Kernel: `5.15.123-android13-8-gafd857749d1f`, built 2026-02-05 by "build-user@build-host", AOSP Clang 14.0.7 (r450784e).
+- Module vermagic: `5.15.123-gafd857749d1f SMP preempt mod_unload modversions aarch64`.
+- Root: `adb root` impossible (user build). Root via **Magisk 31.1** (`/product/bin/su -> magisk`, patched into `init_boot_a`); shell granted 2026-12-04.
+- Partitions: boot, init_boot, vendor_boot, dtbo, vbmeta, vbmeta_system, recovery (all A/B), super.
+- `system_dlkm` EXISTS, but contains only `zram.ko` and `zsmalloc.ko`.
+- `vendor_dlkm`: 292 `.ko`; vendor_boot ramdisk: 306 `.ko` (102 in first-stage `modules.load`). All 387 loaded modules are covered by pulled `.ko` files.
+- `module_crcs.txt`: 34,101 (symbol, CRC, module, source) entries from vendor_dlkm + system_dlkm + vendor_boot, 4,386 unique symbols (includes inter-module symbols; CI must filter to vmlinux exports). No symbol has conflicting CRCs.
+- RAM: MemTotal 7.36 GB. Swap: zram0 4 GiB (lzo-rle, prio 32758) + `/data/swap.img` 4 GiB file swap (prio 0).
+- VM: swappiness 100, max_map_count 65530, MGLRU 0x0000, THP `[never]`.
+- I/O: sda-sdf `bfq`, read_ahead 512. Net: cubic (only reno/cubic), qdisc pfifo_fast.
+- CPU: policy0 (0-2) 2.016 GHz, policy3 (3-6) 2.803 GHz, policy7 (7) 3.187 GHz, all `walt`.
+- GPU: max 680 MHz, governor msm-adreno-tz. `/dev/ntsync` missing.
+- Slots: `boot_a == boot_b`; `init_boot_a != init_boot_b` (Magisk on a); `vendor_boot_a != vendor_boot_b` (slot b likely older build). Active slot: a.
+- vendor_boot: header v4, cmdline `video=vfb:640x400,bpp=32,memsize=3072000 nosoftlockup bootconfig buildvariant=user`, bootconfig `androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3`.
+- Backups: 14 images (boot, init_boot, vendor_boot, dtbo, vbmeta, vbmeta_system, recovery; both slots) in `device/backup/`, sha256 verified against the device (`SHA256SUMS`). Local only, never committed.
+- Privacy: getprop/cmdline/bootconfig/dmesg stay local (gitignored), they may contain serial numbers or MACs.
+
+## KMI analysis vs. Google GKI (2026-12-04)
+Tool: `scripts/check_module_crcs.py` (imports of all stock modules vs. kernel `vmlinux.symvers`).
+- Google GKI builds 5.15.123 (ab11185979), 5.15.137 (ab11194610, ab11768710, ab12401338) and
+  5.15.211 (android13-5.15-2026-09_r6, ab16965219) ALL give the identical result:
+  2,814 matched, 1,526 provided by modules, **44 CRC mismatches**, 2 unresolved.
+  -> Google's KMI is stable across LTS updates; the AYN stock kernel deviates from GKI.
+- Mismatch group A (real ABI change): `struct mmc_host` has an extra field
+  `u32 cd_debounce_delay_ms;` between `max_current_180` and `caps` (BTF of stock kernel).
+  Affects all `mmc_*`/`sdhci_*` exports -> `sdhci-msm` (SD card!) would not load.
+- Mismatch group B (CRC only): 11 exports of `drivers/base/power/wakeup.c`
+  (`__pm_relax`, `__pm_stay_awake`, `pm_relax`, `pm_stay_awake`, `pm_wakeup_*_event`,
+  `device_init_wakeup`, `device_set_wakeup_capable`, `device_wakeup_disable`,
+  `wakeup_source_register/unregister`). BTF shows `struct wakeup_source` and all other
+  types identical -> genksyms input differs (e.g. changed includes), ABI unchanged.
+  Used by gunyah, dwc3-msm (USB), cnss2 / qca_cld3 (Wi-Fi), qti_battery_charger,
+  msm_geni_serial, pci-msm … -> a plain Google GKI would very likely not boot properly.
+- Unresolved: `glink_touch_channel_init`, `glink_touch_tx_msg` (used by `pt_ts`, `raydium_ts`,
+  which are not loaded on the Thor) -> irrelevant.
+- Full BTF diff stock vs. Google 5.15.123: besides `mmc_host` only
+  `enum sel_inos` (+`SEL_ENFORCE_START`, selinuxfs, internal) and extra built-in drivers:
+  Realtek r8168 Ethernet, `i2c-dev` (`/dev/i2c-2..7` in use), 6LoWPAN, a `switch_dev` class.
+- Stock BTF saved as `stock_vmlinux.btf` (local only, gitignored).
+- LineageOS `android_kernel_ayn_qcs8550` (5.15.223) does NOT carry the `mmc_host` change
+  (it rebuilds all modules) -> not usable as source for stock-module compatibility.
+
+## Reproducing the AYN KMI deviations (CI, 2026-12-04)
+- Run 47289168985 (ACK android13-5.15 @ bd343994e82a, Clang r450784e, compat `mmc`):
+  CRC gate failed on exactly the 11 wakeup symbols -> `struct mmc_host` fix confirmed
+  (all 33 mmc/sdhci CRCs match stock).
+- `scripts/find_wakeup_crc.py` (~2000 variants): adding a GPIO header to
+  `drivers/base/power/wakeup.c` reproduces all 11 stock CRCs. Every full match
+  (`linux/gpio.h`, `linux/of_gpio.h`, `linux/gpio/driver.h`, …) pulls in
+  `struct gpio_chip`; AYN most likely added `#include <linux/gpio.h>`.
+- Build resources: `ld.lld` peaks at ~14.7 GB RSS during the vmlinux ThinLTO link.
+- **Run 47305009666 (compat `full`: mmc_host field + `#include <linux/gpio.h>` in wakeup.c):
+  device CRC gate PASS – 0 mismatches, 0 unresolved** (2,858 matched in vmlinux, 1,526 provided
+  by modules, 2 ignored). Kernel `5.15.223-android13-8-g6787a3f2a990`, build time 20 min.
+- Link memory with the systemd scope: swap peaked at 16.4 GB, runner kept >= 1.3 GB RAM free.
+- Run 47309517449 (ThinLTO like stock, I2C_CHARDEV=y, LOG_BUF_SHIFT=22): config gate PASS
+  (4 allowlisted deviations from gki_defconfig), CRC gate PASS, boot.img (header v4, unsigned AVB
+  footer) built; cold build 17 min, no swap used.
+- RAM boot test of run 47309517449 (`fastboot boot`): Android boots, 386/387 modules load, GPU,
+  audio, both displays, touch, SD card, charging and USB work. **Wi-Fi fails**: `cnss_pci ... BAR 0:
+  can't assign (bogus alignment)`, `kiwi_v2` not loaded. Cause: the 5.15 LTS backport
+  "of: address: Add support for 3 address cell bus" (absent in v5.15.170, present in v5.15.180)
+  adds a `default-flags` bus matching every node with `#address-cells = 3`. The Thor PCIe node
+  `qcom,pcie@1c00000` has no `device_type` and is not named `pcie`, so its `ranges` are parsed
+  with raw flag cells (`root bus resource [??? ... flags 0x2000000]`) and the endpoint gets no
+  MEM window. Fix: `apply_compat.sh full` disables that bus match (stock 5.15.123 behaviour).
+- `/system/etc/bpf/fuse_media.o` is rejected by the verifier (`Permission denied`) on stock and
+  on our kernel alike - not a regression.
+- RAM boot test of run 47316580311 (with the of/address fix): 387/387 stock modules load, no
+  version/CFI/format errors; PCIe root bus gets `mem 0x60200000-0x63ffffff` as on stock, Wi-Fi
+  (kiwi_v2) connects (ping OK), Bluetooth on/off, GPU, audio card, 2 displays, touch, SD card,
+  charging and /dev/i2c-* work. Fan and controls need a hands-on check by the user.
+
+## Phase 3: toolchain (2026-12-04)
+ACK `bd343994e82a`, compat full, same fragment. All candidates pass config and CRC gates
+(0 mismatches); only warning is a host-tool one (`scripts/sorttable.c`, -Wunused-but-set-global).
+
+| Clang | AOSP rev | Run | Gates | RAM boot |
+|---|---|---|---|---|
+| 24.0.1 | r639965 | 47319650440 | PASS | PASS: 387/387 modules, Wi-Fi, 0 CFI/Oops/BUG after ~8 min user load test |
+| 23.0.1 | r614150 | 47319660094 | PASS | not tested (fallback) |
+| 22.0.2 | r596125 | 47319669775 | PASS | - |
+| 22.0.0 | r584948 | 47319678917 | PASS | - |
+| 20.0.0 | r547379 | 47319687972 | PASS | - |
+| 14.0.7 | r450784e | 47316580311 | PASS | PASS (stock toolchain) |
+
+Decision: default Clang 24.0.1 (r639965), fallback 23.0.1 (r614150).
+
+## Phase 4.1: KernelSU-Next (2026-12-04)
+- KernelSU-Next v3.4.2 (`4c706b5938665866ebe16944a481a7b91e3396af`) built in via
+  `scripts/add_kernelsu.sh`; KSU_VERSION 33355 = official manager build. Run 47325969060 (Clang
+  24.0.1): config gate PASS (CONFIG_KSU only new deviation), CRC gate PASS (0 mismatches, checked
+  locally; the CI boot.img step had hit an HTTP 503 from googlesource).
+- Magisk removed with user approval: stock `init_boot` restored to `init_boot_a` from
+  `device/backup/init_boot_b.img` (verified stock: Magisk's `.backup/.magisk` records
+  `SHA1=f5d53e58...` = sha1 of init_boot_b.img; original init identical). Magisk leftovers and the
+  old disabled module `ayn-thor-tuner` backed up to `device/backup/magisk_leftovers_20261204/`,
+  then removed; Magisk app uninstalled.
+- RAM boot: manager reports Working / 33355 / GKI, `su` from adb shell gives `u:r:ksu:s0`,
+  387/387 modules, 0 CFI/Oops/BUG, Wi-Fi, GPU, audio, 2 displays, SD, charging OK.
+- SELinux is permissive on the AYN stock firmware too (all AVC lines `permissive=1` in the stock
+  dmesg) - not caused by our kernel.
+- Until our kernel is flashed to `boot`, a normal reboot gives stock kernel without root.
+
+## Phase 4.2: NTSync (2026-12-04)
+- WildKernels/kernel_patches@70c394f16d82 `ntsync_base.patch` + `ntsync_compat_android13-5.15.patch`,
+  vendored in `patches/ntsync/` (sha256 pinned). Run 47329075010 (Clang 24.0.1, KSU + NTSync):
+  config gate PASS (CONFIG_NTSYNC new), CRC gate PASS (0 mismatches).
+- RAM boot: `/dev/ntsync` crw-rw-rw- `u:object_r:gpu_device:s0`, 387/387 modules, 0 CFI/Oops/BUG.
+- Winlator (com.winlator.vanilla) with Proton 11.0-7 arm64ec, Skyrim: with the container default
+  `WINEESYNC=1` wineserver opens /dev/ntsync but uses esync (0 ntsync objects, ~1500 eventfds).
+  After removing WINEESYNC from the container env: 1095 `anon_inode:ntsync` objects (wineserver
+  870, game 124), 0 esync memfds, no kernel errors. Proton opt-out variable: `PROTON_NO_NTSYNC`.
+
+## Phase 4.3: MGLRU (2026-12-04)
+- Stock and gki_defconfig: `CONFIG_LRU_GEN=y` but disabled (`/sys/kernel/mm/lru_gen/enabled`
+  0x0000). Android init.rc only reacts to `persist.device_config.mglru_native.lru_gen_config`
+  (unset on the Thor). `CONFIG_LRU_GEN_ENABLED=y` flips the static key default only.
+- Run 47333245475 (Clang 24, KSU, NTSync, MGLRU): config + CRC gate PASS (0 mismatches).
+  RAM boot: lru_gen 0x0003 = maximum on arm64 (NONLEAF_YOUNG is only reported with
+  CONFIG_ARCH_HAS_NONLEAF_PMD_YOUNG, x86 only; mm/vmscan.c), 387/387 modules, 0 errors.
+- User load test (Winlator game + apps on the 2nd screen), 2 min after boot: zram 593 MB -> 144 MB
+  (ratio ~4.1), pswpout 374k pages, allocstall 30, PSI memory some avg60 0.26 %, full 0.15 %;
+  lmkd killed only cached apps (oom_score_adj >= 900), no kernel errors.
+- Swap layout: zram0 4 GiB (prio 32758) plus AYN's `/data/swap.img` 4 GiB file swap (prio 0,
+  unused while zram has room). Relevant for Phase 4.4 (ZRAM).
+
+## Phase 4.4: ZRAM (2026-12-04) - no kernel change
+- zram/zsmalloc are stock GKI modules from `system_dlkm` (not in our boot image); zram0 4 GiB,
+  `lzo-rle` (CONFIG_ZRAM_DEF_COMP, stock and gki_defconfig), max_comp_streams 8, swappiness 100,
+  page-cluster 0, bg cgroup swappiness 140. lz4, zstd, deflate are already available in-kernel.
+- No vetted LZ4/zram patch at WildKernels/kernel_patches@70c394f1; no stock module uses LZ4_*
+  symbols directly.
+- Benchmark on the device (temporary zram1, 516 MiB of real anonymous memory from the biggest
+  processes, 323 MiB of it zero/same-filled, 193 MiB real data; 3 runs each, MGLRU kernel):
+
+  | Algorithm | Ratio | Write (516 MiB) | Read (516 MiB) |
+  |---|---|---|---|
+  | lzo-rle | 2.7 | 993-1086 ms | 295-320 ms |
+  | lz4 | 2.5 | 1021-1318 ms | 273-298 ms |
+  | zstd | 3.8 | ~1900 ms | 525-534 ms |
+
+  lz4 vs lzo-rle: within noise (read ~5 % faster, 7 % worse ratio). zstd: ~40 % more data per
+  RAM, but ~1.8x slower swap-in. Decision: no kernel change; algorithm/size are runtime settings
+  and go to the tuner (Phase 5) with an A/B test (lzo-rle vs zstd) under real use.
+
+## Phase 4.5: ptrace fix and usbhid.jspoll (2026-12-04) - no kernel change
+- `gki_ptrace.patch` (WildKernels/kernel_patches@70c394f1, sha256 1c56885c...) backports the
+  mainline change that moves setting `ptrace_message` into `ptrace_stop()` (new
+  `ptrace_notify(int, unsigned long)` signature; not exported in 5.15, so KMI-neutral) and adds
+  extra resets of `ptrace_message` to avoid leaking stale data such as the zygote PID - a root
+  detection hiding measure. Nothing in it targets Wine/FEX; the plan's assumption was not
+  verified. Not applied.
+- `usbhid.jspoll`: usbhid is built in (`CONFIG_USB_HID=y`), `/sys/module/usbhid/parameters/jspoll`
+  is writable at runtime (default 0 = device bInterval). The built-in Thor gamepad ("Xbox Wireless
+  Controller", 2020:0112) is a virtual uinput device (`/sys/devices/virtual/input/input9`)
+  created by AYN userspace, so jspoll does not affect it; only external wired USB controllers.
+  Optional runtime setting for the tuner (Phase 5).
+
+## Phase 4.6: Baseband-guard (2026-12-04)
+- vc-teahouse/Baseband-guard@48d9fdea643bcb41d204541400e9d8656b97a54f (GPL-2.0, main; last
+  release v1.1 is from 2025-12) via `scripts/add_bbg.sh`; `CONFIG_LSM` with `baseband_guard`
+  right after `selinux`. Run 47338018012: config gate PASS (CONFIG_BBG, CONFIG_LSM), CRC gate PASS.
+- Logic: processes in the SELinux domains su/ksu/magisk (and their children) are untrusted; for
+  them writes, setattr and destructive ioctls on block devices are denied unless the partition is
+  boot/init_boot/vendor_boot/vendor_kernel_boot/dtbo/vbmeta*/recovery/userdata/cache/metadata/misc
+  or zram. Other domains (init, update_engine, vold ...) are not affected.
+- RAM boot: banner "baseband_guard version: 48d9fdea", 387/387 modules, 0 CFI/Oops/BUG, MGLRU,
+  NTSync and KernelSU unchanged. Test as `u:r:ksu:s0` with `touch -c` on the device nodes (only
+  the /dev inode timestamp, never partition data): modem_a, xbl_a, persist denied (dmesg
+  `deny setattr on protected partition`, modem_a mtime unchanged), misc and boot_a allowed
+  (mtime updated). Note: toybox touch exits 0 even when utimensat fails.
+
+## Phase 5: tuner measurements (2026-12-04, kernel run 47338018012, RAM boot)
+- Wi-Fi `cmd wifi force-low-latency-mode`: ping to the router, 200 x 50 ms, 2 runs each:
+  disabled avg 4.96/4.72 ms (mdev 3.7/1.9), enabled 4.49/4.56 ms (mdev 2.9/3.3) - no
+  measurable gain; streaming apps request the low-latency lock themselves. Not in the tuner.
+- I/O scheduler, cold-cache read of 380 MiB Winlator imagefs files on UFS (2 runs):
+  bfq 748/751 ms, mq-deadline 726/725 ms, none 729/719 ms; parallel with a second reader
+  730-764 ms for all. <= 3 %, stock bfq kept. (SD card numbers invalid: FUSE path served from
+  cache despite drop_caches.)
+- THP: stock `never`. With `madvise`, Skyrim (Winlator, Proton 11 arm64ec/FEX) gets 8-38 MB
+  AnonHugePages. Metric: CPU time of TESV.exe over 31 s at a constant 60 fps (vsync), same save
+  and position, game restarted per setting: madvise 64.8 / 68.5 s, never 65.8 / 64.8 s -
+  no measurable gain. Not in the tuner. (SurfaceFlinger `--latency` works on the
+  `SurfaceView[...XServerDisplayActivity](BLAST)#N` layer; the id changes when the activity is
+  recreated.)
+- vm.max_map_count: Skyrim uses 4545 of 65530 maps; raised to 1048576 as crash prevention for
+  bigger Wine/Proton titles (same as current Fedora/Ubuntu/Arch/SteamOS defaults), no cost.
+- Tuner v0.1.0 (`companion/thor-tuner`, `scripts/build_tuner.sh`): max_map_count, optional zram
+  algorithm via /data/adb/thor-tuner.conf (default lzo-rle = unchanged).
+- Tuner v0.1.0 boot test: max_map_count OK, but zram stayed OFF after the switch. KernelSU runs
+  service.sh in busybox ash standalone mode; busybox `swapon` has no `-p`. v0.1.1 calls
+  `/system/bin/toybox` for swapoff/mkswap/swapon; verified under `ASH_STANDALONE=1 busybox sh`
+  (zstd -> lzo-rle, swap active, prio 32758).
+
+## Phase 6: measurement (2026-12-04) - stopped by user decision, no stock comparison
+- `scripts/bench_thor.sh` (no root): boot time, 14 apps cold start + relaunch (HOT/WARM = kept),
+  lmkd/am kills, swap/refault counters, optional incompressible dd memory hog (oom_score_adj -1000).
+- Custom kernel aaec314 only: boot to enable_screen 10.7 s; no hog: 22/28 kept, avg cold start
+  252 ms; 2 GB hog: 10/28 kept (round 1: 1/14 with 20 lmkd kills, round 2: 9/14), avg cold start
+  261 ms; 3 GB hog: 0/14 kept. The urandom hog fills zram with incompressible data, so lmkd
+  swap-low policy likely dominates - not a clean MGLRU/zram comparison (unverified).
+- Stock comparison not run (user: go on with Phase 7).
+
+## Comparison with the LineageOS AYN 5.15 tree (2026-12-05)
+Source: LineageOS/android_kernel_ayn_qcs8550 (branch lineage-24.0, 5.15.223, head 5646ff2f4a18) and
+LineageOS/android_kernel_ayn_qcs8550-devicetrees (lineage-24.0). LineageOS builds all vendor modules
+itself, so it does not need the stock KMI; it is not a copy of the AYN stock kernel.
+- `struct mmc_host.cd_debounce_delay_ms`: not present in LineageOS -> AYN stock-only change; our
+  compat field is still required for the stock modules.
+- wakeup.c: no extra GPIO include in LineageOS -> the CRC difference is AYN stock-only; still required.
+- of/address default-flags bus: LineageOS keeps the LTS backport unchanged, and fixes the PCIe node in the
+  device tree instead: `qcom/kalama-pcie.dtsi` has `device_type = "pci"` for `qcom,pcie@1c00000`, added
+  by Qualcomm commit 238a836fc7d9 (2025-08-28, "ARM: dts: msm: Add device_type property for pcie
+  nodes"). The Thor stock DT predates it. This confirms our root cause; since vendor_boot/dtbo stay
+  stock, the kernel-side compat change remains the right fix for us.
+- LineageOS also has an ACK 6.18.21 port (android_kernel_ayn_kernel-ack) using mainline drivers
+  (ath12k, qcom-iris, q6apm, drm/msm); it cannot run the stock Android 13 vendor userspace (kgsl/sde/cnss).
+
+## Tuner v0.1.2 (2026-12-05)
+- max_map_count default 2147483642 (SteamOS/AsgardOS value; Thorch documents ARM64EC/FEX games
+  exceeding 1048576). Configs still holding the old default 1048576 are raised automatically.
+- New keys ZRAM_SIZE (empty = keep stock 4G) and ZRAM_MEM_LIMIT (auto = 50 % of RAM, only applied
+  when ZRAM_SIZE is set; mitigates the GPU allocation failures reported in pocknix-os #198 with an
+  uncapped RAM-sized zram on SM8550/8 GB). Missing keys are appended to existing configs.
+- Bug found while testing: a config edited on the device had no final newline, so the appended
+  key merged into the last line (`ZRAM_ALGORITHM=zstdZRAM_SIZE=`). Fixed by adding a newline first.
+- Verified on the Thor (3 boots): migration keeps zstd, zstd/6G/mem_limit 3595 MB active
+  (mm_stat field 4), swap prio 32758; /sys/block/zram0/mem_limit is write-only (read via mm_stat).
+
+## zstd 1.5.7 backport (kernel 6.3+ evaluation, 2026-12-05)
+- Build run 47546403124 (zstd=on): config gate only ZSTD_COMMON n->y, CRC gate PASS (0 mismatches),
+  no zstd compiler warnings. RAM boot (fastboot boot, not flashed): 387 modules, no CFI/Oops,
+  Wi-Fi connects, zram zstd 6G active. F2FS /data is mounted without compression and incfs was not
+  mounted, so zram (crypto zstd, level 3) is the only zstd user exercised on the Thor.
+- scripts/zram_bench.sh, identical 522 MiB sample of real app memory (180 MiB non-zero data),
+  medians, lzo-rle as control (unchanged code):
+
+  | | zstd 1.3.1 (v1.0.0) | zstd 1.5.7 | change |
+  |---|---|---|---|
+  | zstd write (compress) | 2315 ms | 1808 ms | -22 % |
+  | zstd read (decompress = swap-in) | 464 ms | 407 ms | -12 % |
+  | zstd ratio | 3.87 | 3.87 | = |
+  | lzo-rle read (control) | 262 ms | 262 ms | = |
+- The first run right after boot was noisy (lzo-rle read 360 ms); repeated after 90 s idle.
+
+## zram recompression backport (2026-12-05)
+- Build run 47548908080 (zstd=on, zram_recomp=on): config gate ZRAM/ZSMALLOC m->y,
+  ZRAM_MULTI_COMP; CRC gate PASS; first attempt (run 47548107270) failed only on
+  ->submit_bio returning blk_qc_t on 5.15 (would have been a CFI type mismatch).
+- RAM boot: built-in zram0 at 0.145 s; stock zsmalloc.ko fails with "exports duplicate symbol"
+  (Exec format error), gki.modprobe ends, vendor.all.modules.ready=1, 385 modules (= 387 minus
+  zram/zsmalloc), no CFI/Oops/WARNING. recomp_algorithm/recompress present.
+- Synchronous swap path kept: 26622 pages swapped in/out under load with 0 block_bio_queue
+  events on zram0 (254:0) -> ->rw_page is used (SWP_SYNCHRONOUS_IO), as with stock zram.
+- Same 180 MiB sample, medians of 3:
+
+  | | write (swap-out) | stored | read (swap-in) |
+  |---|---|---|---|
+  | lzo-rle | 1167 ms | 65 MiB | 257 ms |
+  | lzo-rle + zstd recompression | 1136 ms | 65 -> 46 MiB (recompress 0.72 s) | 399 ms |
+  | zstd | 1744 ms | 46 MiB | 398 ms |
+- thor-tuner v0.2.0 (draft, not released): ZRAM_RECOMP_ALGORITHM / ZRAM_RECOMP_INTERVAL; loop
+  marks all pages idle and recompresses those still idle one interval later. Tested on the
+  live zram0 (lzo-rle + zstd, loop running). Loop detached from stdio (it held adb shell open).
+
+## zstd level parameter (2026-12-05)
+- Build run 47552046894 (zstd + zram_recomp + patches/zstd/zstd_crypto_level_param.patch):
+  /sys/module/zstd/parameters/{level,page_hint}, used by new crypto contexts (zram disksize).
+  RAM boot: 385 modules, no CFI/Oops/WARNING; CRC and config gates PASS.
+- Same 522 MiB sample, zstd on a fresh zram device, 3 rounds (ratio = orig_data/compr_data
+  incl. same-filled pages, so only comparable within this table):
+
+  | level | write (median) | ratio | read (median) |
+  |---|---|---|---|
+  | 1 | ~1.8 s (noisy) | 11.10 | 420 ms |
+  | 3 (default) | 1696 ms | 11.24 | 407 ms |
+  | 3 + page_hint | 1824 ms | 11.27 | 409 ms |
+  | 5 | 1975 ms | 11.40 | 410 ms |
+  | -1 | 1476 ms | 9.49 | 325 ms |
+- Result: level 3 stays. Level 1 is not faster, 5 costs ~16 % write time for +1.4 % ratio,
+  page_hint has no benefit, -1 sits between lzo-rle and zstd and is beaten by lzo-rle +
+  zstd recompression. Parameter kept (default unchanged), not exposed in the tuner.
+- Base check: pinned ACK bd343994 is the current android13-5.15 head (2026-11-29) and
+  already contains ASB-2026-11-02_13-5.15 (the tag LineageOS merged); no rebase needed.
+
+## LZ4 v1.11.1 backport test (2026-12-05)
+- patches/lz4: lib/lz4 v3 series (Wilczynski, not merged upstream) patches 01-03, 06-07, 09-12,
+  upstream lz4 v1.11.1 verbatim (blob ids checked in CI). 5.15 needs for lib/lz4: absolute
+  include path ($(srctree)/$(src)), -std=gnu11, -Wno-declaration-after-statement,
+  -Wno-shift-negative-value (mainline warning set). Three failed CI runs taught this; CI now
+  runs scripts/precheck_changed.sh (make -k on all changed dirs + includers of changed headers).
+- Run 47557369827 (zstd+zram_recomp+lz4): gates PASS, RAM boot 385 modules, no CFI/Oops.
+  Data integrity: 522 MiB sample written to zram with lz4 and read back, sha256 identical.
+- Same sample, lzo-rle as control, 7 rounds, medians: new kernel lzo-rle read 289 ms, lz4 read
+  263 ms (0.91x); old LZ4 1.8.3 kernel (run 47552046894, 5 rounds): lzo-rle 293 ms, lz4 267 ms
+  (0.91x). Writes equal. -> No measurable gain on the Thor: decompression is a small part of
+  the swap-in path here. Not adopted; build input lz4 stays off.
+- Declined by user (2026-12-05): dm-verity try_verify_in_tasklet default, exFAT driver update
+  (linux-exfat-oot), memory tuning test (min_ttl_ms, vfs_cache_pressure, lmkd), BORE.
+- WALT replacement research: nobody replaces WALT on Qualcomm stock ROMs; hmbird_gki (OnePlus,
+  6.6) hooks into sched-walt, hmbird proper breaks KMI; BORE runs next to WALT on 5.15 GKI
+  (OnePlus NMS kernels) without published measurements.
+- Our zram (android15-6.6 driver) uses per-CPU local_lock streams, so it is not affected by the
+  stream-mutex UI-jank regression reported for 6.15+ zram (RFC 2026-08).
+
+## zram workload model and v1.1.0 (2026-12-05)
+- scripts/zram_scenarios.sh: 512 MiB samples mixed from real app memory (sample.bin), Winlator
+  DXVK/Wine DLLs (x86/ARM64EC code), /system/lib64 (ARM64 code) and /dev/urandom (already
+  compressed data, worst case); mixes are assumptions. Ratios (lzo-rle / zstd): Winlator 2.2/2.4,
+  Switch 1.6/1.7, retro 3.6/4.2, Android game 1.9/2.1, background apps 7.4/10.5, worst case
+  1.1/1.1. Mix (lzo-rle + zstd recomp) reaches the zstd ratio; swap-in of recompressed pages
+  as zstd (Winlator: lzo-rle 391 ms, mix 518 ms, zstd 684 ms per 512 MiB). Usable memory with
+  RAM 7.0 GiB: stock 8.5-10.5 GiB, v1.1.0 + 6G zram 9.1-12.4 GiB; most of the gain is 6G vs 4G.
+- Run 47559176841 (commit b6e5ebd, zstd+zram_recomp on, lz4 off): gates PASS, RAM boot 385
+  modules, 0 errors; flashed to boot_a (user approval), boot.img sha256 acb9ca2a...
+  v1.0.0 boot_a saved as device/backup/boot_a_v1.0.0.img (c2ec48a9...). Tuner v0.2.0 live:
+  lzo-rle 6G + recomp zstd, mem_limit 3.5 GiB. AYN's pservice recreates /data/swap.img (4 GiB,
+  prio 0) ~30 s after boot_completed (swapoff, rm, dd, mkswap, swapon) - not a regression.
+- Release v1.1.0 (boot.img, Image, thor-tuner-v0.2.0.zip, SHA256SUMS).
+
+## zram algorithm matrix (2026-12-05, v1.1.0 kernel)
+- scripts/zram_scenarios.sh, 6 scenarios x 10 variants x 2 rounds. Available in the kernel and
+  in zram: lzo, lzo-rle, lz4, zstd, deflate (lz4hc and 842 are not built). lib/lzo in mainline
+  has only safety fixes since 5.15 (2025: compression overrun fix, unlikely hints); upstream
+  LZO is still 2.10 (2017): there is no newer/faster lzo-rle.
+- lzo = lzo-rle (zero pages are handled by zram itself). lz4: same write, ~5-10 % faster read,
+  1-7 % worse ratio. zstd: +7-40 % ratio, ~1.5x read, ~1.6x write. deflate: <= 1 % better
+  ratio than zstd, 4-8x slower write, 1.6x slower read than zstd -> useless, also as recomp.
+- Recompression: lzo-rle+zstd and lz4+zstd reach the zstd ratio with lzo-rle/lz4 write speed;
+  lzo-rle+zstd writes ~0.1 s faster per 512 MiB. Best combination: lzo-rle + zstd (v1.1.0).
+- Recompression times > 2.1 s were printed negative (mksh 32-bit arithmetic, fixed: computed
+  in awk); deflate recompression takes ~2.8-3.2 s per 512 MiB vs ~0.8-1.0 s for zstd.
+- Live, tuner v0.2.0 after boot: recompress run 1 marks idle (144 -> 144 MiB), run 2
+  139 -> 112 MiB (-19 %), no kernel errors.
+- Same matrix on the LZ4 v1.11.1 test kernel (run 47557369827, RAM boot), lzo-rle, lz4,
+  lzo-rle+zstd, lz4+zstd: lz4 ratio identical to LZ4 1.8.3, lz4 read vs lzo-rle -2..-12 % (one
+  scenario +11 %), the old LZ4 gave -4..-14 % in the v1.1.0 matrix -> same within noise.
+  lz4+zstd vs lzo-rle+zstd: same ratio, no consistent speed difference. lzo-rle + zstd stays.
+- Why the new LZ4 gives no gain (checked 2026-12-05):
+  - LZ4_FAST_DEC_LOOP is active: upstream v1.11.1 lz4.c (blob 2ab4a114, verified in CI)
+    enables it unconditionally for `__aarch64__` (no clang exception); lz4_deps.h,
+    lz4_decompress.c and lib/lz4/Makefile do not override it. Forcing it is not needed.
+  - The test kernel ran the new code: kernelrelease 5.15.223-android13-8-ge6b2ac6a6704 = run
+    47557369827; its vmlinux.symvers differs from v1.1.0 in the LZ4 exports (other CRCs,
+    LZ4_decompress_fast* removed, as the series does).
+  - The series' gains are library-level single-block decoding on x86_64 under KVM (+13-27 %
+    at 4K) and +10-11 % on an erofs read path; v1.11.1 without the fast loop equals today's
+    LZ4. In our zram read test (522 MiB sample, ~180 MiB non-zero, zero pages need no
+    decompression) decompression is estimated at ~45 ms of 263 ms (~17 %, assuming ~4 GB/s,
+    not measured), so a 20 % faster decoder saves ~3 %, within noise.

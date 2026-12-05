@@ -1,0 +1,118 @@
+From 5db568e748f6fb7d0d2e1bff4c2698ad4f50b982 Mon Sep 17 00:00:00 2001
+From: Anshuman Khandual <anshuman.khandual@arm.com>
+Date: Mon, 2 Jan 2023 11:46:51 +0530
+Subject: [PATCH] arm64: errata: Workaround possible Cortex-A715 [ESR|FAR]_ELx corruption
+
+Backport of torvalds/linux commit 5db568e748f6fb7d0d2e1bff4c2698ad4f50b982
+for ACK android13-5.15-lts (5.15.227):
+- Reuses ANDROID_RESERVED_4 in arch/arm64/tools/cpucaps (KMI-neutral).
+- Omits hugetlb hunks (CONFIG_HUGETLBFS=n in GKI 5.15).
+- Defaults to n in Kconfig (enabled via configs/erratum_2645198.fragment).
+
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index fa89ee2..64f91bc 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -755,6 +755,22 @@ config ARM64_ERRATUM_3821522
+ 
+ 	  If unsure, say Y.
+ 
++config ARM64_ERRATUM_2645198
++	bool "Cortex-A715: 2645198: Workaround possible [ESR|FAR]_ELx corruption"
++	default n
++	help
++	  This option adds the workaround for ARM Cortex-A715 erratum 2645198.
++
++	  If a Cortex-A715 cpu sees a page mapping permissions change from executable
++	  to non-executable, it may corrupt the ESR_ELx and FAR_ELx registers on the
++	  next instruction abort caused by permission fault.
++
++	  Only user-space does executable to non-executable permission transition via
++	  mprotect() system call. Workaround the problem by doing a break-before-make
++	  TLB invalidation, for all changes to executable user space mappings.
++
++	  If unsure, say Y.
++
+ config ARM64_WORKAROUND_TRBE_OVERWRITE_FILL_MODE
+ 	bool
+ 
+diff --git a/arch/arm64/include/asm/pgtable.h b/arch/arm64/include/asm/pgtable.h
+index 46b1fda..ba17f27 100644
+--- a/arch/arm64/include/asm/pgtable.h
++++ b/arch/arm64/include/asm/pgtable.h
+@@ -1024,6 +1024,15 @@ static inline void update_mmu_cache(struct vm_area_struct *vma,
+  */
+ #define arch_wants_old_prefaulted_pte	cpu_has_hw_af
+ 
++#define __HAVE_ARCH_PTEP_MODIFY_PROT_TRANSACTION
++#define ptep_modify_prot_start ptep_modify_prot_start
++extern pte_t ptep_modify_prot_start(struct vm_area_struct *vma,
++				    unsigned long addr, pte_t *ptep);
++
++#define ptep_modify_prot_commit ptep_modify_prot_commit
++extern void ptep_modify_prot_commit(struct vm_area_struct *vma,
++				    unsigned long addr, pte_t *ptep,
++				    pte_t old_pte, pte_t new_pte);
+ #endif /* !__ASSEMBLY__ */
+ 
+ #endif /* __ASM_PGTABLE_H */
+diff --git a/arch/arm64/kernel/cpu_errata.c b/arch/arm64/kernel/cpu_errata.c
+index ec3c624..c046c0c 100644
+--- a/arch/arm64/kernel/cpu_errata.c
++++ b/arch/arm64/kernel/cpu_errata.c
+@@ -626,6 +626,13 @@ const struct arm64_cpu_capabilities arm64_errata[] = {
+ 		CAP_MIDR_RANGE_LIST(trbe_write_out_of_range_cpus),
+ 	},
+ #endif
++#ifdef CONFIG_ARM64_ERRATUM_2645198
++	{
++		.desc = "ARM erratum 2645198",
++		.capability = ARM64_WORKAROUND_2645198,
++		ERRATA_MIDR_ALL_VERSIONS(MIDR_CORTEX_A715)
++	},
++#endif
+ #ifdef CONFIG_ARM64_ERRATUM_3194386
+ 	{
+ 		.desc = "SSBS not fully self-synchronizing",
+diff --git a/arch/arm64/mm/mmu.c b/arch/arm64/mm/mmu.c
+index 5a15b69..69c7de1 100644
+--- a/arch/arm64/mm/mmu.c
++++ b/arch/arm64/mm/mmu.c
+@@ -1728,3 +1728,24 @@ static int __init prevent_bootmem_remove_init(void)
+ }
+ early_initcall(prevent_bootmem_remove_init);
+ #endif
++
++pte_t ptep_modify_prot_start(struct vm_area_struct *vma, unsigned long addr, pte_t *ptep)
++{
++	if (IS_ENABLED(CONFIG_ARM64_ERRATUM_2645198) &&
++	    cpus_have_const_cap(ARM64_WORKAROUND_2645198)) {
++		/*
++		 * Break-before-make (BBM) is required for all user space mappings
++		 * when the permission changes from executable to non-executable
++		 * in cases where cpu is affected with errata #2645198.
++		 */
++		if (pte_user_exec(READ_ONCE(*ptep)))
++			return ptep_clear_flush(vma, addr, ptep);
++	}
++	return ptep_get_and_clear(vma->vm_mm, addr, ptep);
++}
++
++void ptep_modify_prot_commit(struct vm_area_struct *vma, unsigned long addr, pte_t *ptep,
++			     pte_t old_pte, pte_t pte)
++{
++	set_pte_at(vma->vm_mm, addr, ptep, pte);
++}
+diff --git a/arch/arm64/tools/cpucaps b/arch/arm64/tools/cpucaps
+index 629965a..7c8ab66 100644
+--- a/arch/arm64/tools/cpucaps
++++ b/arch/arm64/tools/cpucaps
+@@ -64,7 +64,7 @@ WORKAROUND_CAVIUM_23154
+ # WORKAROUND_CAVIUM_27456
+ WORKAROUND_BROKEN_AMU_CONSTCNT
+ # WORKAROUND_CAVIUM_30115
+-ANDROID_RESERVED_4
++WORKAROUND_2645198
+ # WORKAROUND_CAVIUM_TX2_219_PRFM
+ ANDROID_RESERVED_5
+ # WORKAROUND_CAVIUM_TX2_219_TVM

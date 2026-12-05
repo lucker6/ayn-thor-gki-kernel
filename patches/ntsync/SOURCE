@@ -1,0 +1,10 @@
+# NTSync backport (Phase 4.2). Vendored unchanged from WildKernels/kernel_patches.
+# repo:   https://github.com/WildKernels/kernel_patches
+# commit: 70c394f16d82b0f85a4f07617630d82dde6d203c
+# files:  common/ntsync/ntsync_base.patch, common/ntsync/ntsync_compat_android13-5.15.patch
+# Driver: mainline drivers/misc/ntsync.c (Elizabeth Figura, CodeWeavers) plus a WildKernels
+# workaround that sets /dev/ntsync to 0666 and labels it gpu_device ~2 s after init.
+# Mainline 2026 fixes added in ntsync_mainline_fixes_2026.patch:
+#   - torvalds/linux@180a232ea78003d1dc869b217b4e49106fd58e8f (timens monotonic timeout)
+#   - torvalds/linux@61611481f7b599e0526a3782c626b1a9deeb48bd (reject zero owner in setup_wait)
+# Applied in this order; checksums verified by scripts/apply_patches.sh.

@@ -1,69 +1,115 @@
-# AYN Thor Stock Android 13 Tuner & GKI 5.15 Kernel Research (`kalama` / SM8550)
+# ayn-thor-gki
 
-Verified **Magisk / KernelSU tuning module (`ayn-thor-tuner.zip`)**, live ADB verification tools, backup/recovery protocol, and experimental GKI 2.0 (`5.15.*-android13-8`) CI pipeline for the **AYN Thor** (Snapdragon 8 Gen 2 / SM8550 / Adreno 740) running **Stock Android 13** (`5.15.123-android13-8-gafd857749d1f`).
+KMI-safe GKI 2.0 kernel (`android13-5.15`, KMI generation 8) for the **AYN Thor**
+(Snapdragon 8 Gen 2 / SM8550 `kalama`) running **stock Android 13**, tuned for gaming,
+emulation (Winlator, DroidDeck, console emulators) and game streaming.
 
----
+> Status: v1.1.0 (2026-12-05) – flashed and in daily use on the author's Thor (stock Android 13,
+> slot a) with `thor-tuner` v0.2.0 (zram 6G, `lzo-rle` + zstd recompression).
 
-## Project Status (Honest & Live-Tested on AYN Thor)
+## What is in it
+- ACK `android13-5.15` (5.15.223), built with AOSP Clang 24.0.1 (r639965), ThinLTO
+- AYN compatibility: `struct mmc_host` field, wakeup.c CRCs, no of/address "default-flags" bus
+  (needed for PCIe/Wi-Fi) – all stock vendor modules load unchanged
+- KernelSU-Next v3.4.2 built in (manager: `KernelSU_Next_v3.4.2_33355-release.apk`)
+- NTSync (`/dev/ntsync`) for Wine/Proton (remove `WINEESYNC` from the Winlator container env)
+- MGLRU enabled by default
+- Baseband-guard LSM (blocks writes to firmware/modem partitions from root shells)
+- zstd 1.5.7 (backport from Linux 6.15) and the android15-6.6 zram driver with recompression
+  (zram/zsmalloc built in)
+- `thor-tuner` KernelSU module (v0.2.0): `vm.max_map_count=2147483642`, zram `lzo-rle` with
+  zstd recompression of idle pages, optional zram size and RAM cap
+  (`/data/adb/thor-tuner.conf`); everything else was measured and gave no gain (FINDINGS.md)
 
-| Component | Status | Live-Tested Result on Stock Android 13 |
-| :--- | :--- | :--- |
-| **`ayn-thor-tuner.zip`** ([companion/ayn-thor-tuner/](companion/ayn-thor-tuner/)) | ✅ **Working & Verified** | Tested via Magisk on Stock `5.15.123-android13-8`. Zero bootloops, all 387 stock modules intact. |
-| **ADB Verifier** ([scripts/adb_verify_thor.sh](scripts/adb_verify_thor.sh)) | ✅ **Working & Verified** | Confirms live kernel, modules, UFS scheduler, ZRAM, MGLRU, THP, `max_map_count`, and network qdisc. |
-| **Backup & KonaBess Guide** ([docs/FLASH_AND_BACKUP.md](docs/FLASH_AND_BACKUP.md)) | ✅ **Working & Verified** | Verified 11-partition backup & 3-second fastboot restore protocol + Adreno 740 GPU undervolting (≤ 692 MHz). |
-| **Custom `boot_a` GKI 5.15.227 CI** ([build-kernel.yml](.github/workflows/build-kernel.yml)) | ⚠️ **Experimental / WIP** | Compiles cleanly with `clang-r450784e` and passes `8,704 / 8,704` offline KMI ABI CRC verification (`scripts/verify_kmi_abi.py`), **but** even a 100% vanilla AOSP `5.15.227` `boot_a` image currently bootloops on AYN Thor Stock Android 13 (see [Known Hardware Findings](#known-hardware-findings)). |
+## What the improvements do, in practice
+| Area | Improvement | What you notice |
+|---|---|---|
+| PC games (Winlator, DroidDeck) | **NTSync** | Wine/Proton synchronise their threads through a real kernel driver instead of emulating it – smoother frame pacing in heavily multi-threaded games |
+| PC games | **`vm.max_map_count` raised** | Games that create very many memory mappings (common under Proton) no longer crash with "out of memory" while plenty of RAM is free |
+| Dual screen / multitasking | **MGLRU** | When RAM gets tight the kernel picks what was really unused longest – meant to keep e.g. the emulator on the top screen and a guide or Discord on the bottom screen loaded (no clean stock comparison measured) |
+| RAM (zram) | **zstd 1.5.7** (was 1.3.1 from 2017) | Same compression, but packing memory is **22 % faster** and unpacking **12 % faster** – switching back to a parked app is quicker |
+| RAM (zram) | **Recompression** (kernel 6.2+ feature, backported) | Apps are swapped out with the fast `lzo-rle`; after 5 minutes unused, the tuner repacks them with zstd in the background. The same data then needs **29 % less RAM** (65 → 46 MiB in the test), i.e. roughly 300 MiB freed per 1 GiB of swapped apps – more apps survive while a Switch or PS2 emulator uses most of the memory. Recently used pages stay in the fast format. Live on the Thor: zram 139 → 112 MiB (−19 %) after the first recompression pass |
+| Security | **Baseband-guard** | Even a root app cannot overwrite the modem/bootloader partitions by accident |
+| Root | **KernelSU-Next** | Root and the tuner module without patching `init_boot` |
 
----
+All numbers were measured on the Thor (`device/baseline/FINDINGS.md`). Measured and **not**
+adopted because they brought nothing measurable: other zstd levels, I/O scheduler
+(bfq/mq-deadline/none within 3 %), transparent huge pages in Skyrim/Winlator, Wi-Fi
+low-latency mode, LZ4 v1.11.1 (decompression is only ~17 % of a zram swap-in, so its faster
+decoder disappears in the noise).
 
-## What Works Right Now (`ayn-thor-tuner.zip` — Download from Releases)
+**Best zram combination** (all 5 available algorithms and their pairings, 6 workload models):
+`lzo-rle` + zstd recompression. `lzo` = `lzo-rle`; `lz4` reads fresh pages 5–10 % faster but
+compresses 1–7 % worse; `deflate` compresses at most 1 % better than zstd but writes 4–8× and
+reads 1.6× slower, also as recompression algorithm. There is no newer `lzo-rle`: mainline
+`lib/lzo` has only had safety fixes since 5.15, upstream LZO is still 2.10 (2017).
 
-Download **`ayn-thor-tuner.zip`** from the [GitHub Releases](https://github.com/lucker6/ayn-thor-gki-kernel/releases) page, install it in **Magisk** or **KernelSU-Next** (**Modules -> Install**), and reboot.
+## Usable memory by workload (model, measured on the Thor)
+512 MiB samples mixed from real data on the device (app memory, Wine/x86 and ARM64 code,
+already-compressed data as worst case); `scripts/zram_scenarios.sh`. RAM 7.0 GiB + full zram:
 
-### Live-Verified Before / After on AYN Thor Stock Android 13
+| Workload (assumed mix) | Stock: lzo-rle 4G | lzo-rle 6G | zstd 6G | v1.1.0: lzo-rle + zstd recompression 6G |
+|---|---|---|---|---|
+| PC game in Winlator/DroidDeck | 9.2 GiB | 10.3 GiB | 10.6 GiB | 10.3 → 10.6 GiB |
+| Switch game in Eden | 8.5 GiB | 9.1 GiB* | 9.4 GiB* | 9.1 → 9.4 GiB* |
+| PS2/3DS/RetroArch | 9.9 GiB | 11.3 GiB | 11.6 GiB | 11.3 → 11.6 GiB |
+| Android game | 9.0 GiB | 9.9 GiB | 10.2 GiB | 9.9 → 10.2 GiB |
+| Background apps (2nd screen) | 10.5 GiB | 12.2 GiB | 12.4 GiB | 12.2 → 12.4 GiB |
 
-| Subsystem | Stock Default | With `ayn-thor-tuner.zip` | Why It Helps |
-| :--- | :--- | :--- | :--- |
-| **UFS Storage (`sda`–`sdf`)** | `[bfq]` | **`[mq-deadline]`** (`iostats=0`, `add_random=0`, `rq_affinity=2`, `nomerges=1`, `nr_requests=128`) | Eliminates BFQ CPU overhead & I/O stutter on fast UFS flash. |
-| **ZRAM Compressor** | `[lzo-rle]` | **`[lz4]`** | Faster page decompression during heavy dual-screen multitasking & Switch/PC emulation. |
-| **MGLRU** | `0x0000` (off) | **`0x0003` (active)** | Multi-Gen LRU page reclaim reduces background app & emulator OOM kills. |
-| **Transparent Huge Pages** | `[never]` | **`[madvise]`** | Strictly opt-in THP (never `always`) prevents RAM bloat while accelerating apps that request it. |
-| **`vm.max_map_count`** | `65530` | **`1048576`** | Prevents Steam / Proton / FEX / Winlator VMA exhaustion crashes. |
-| **Streaming Network** | `pfifo_fast`, `tcp_fastopen=1` | **`fq_codel`**, **`tcp_fastopen=3`**, **16 MiB socket buffers** | Lower bufferbloat & jitter for Moonlight / Artemis / Chiaki Wi-Fi game streaming. |
-| **Optional Gaming Profile** | — | **`gaming-profile.sh`** (OFF by default) | On-demand Adreno 740 (`force_no_nap=1`, `bus_split=0`) + WALT (`up_rate_limit_us=0`) boost; thermal throttling stays ON. |
+\* zram reaches its RAM cap (50 % = 3.5 GiB) first. "→": after 5 min unused. Swap-in of
+recompressed pages is as slow as zstd (Winlator sample: lzo-rle 391 ms, mix 518 ms,
+zstd 684 ms per 512 MiB); swap-out stays as fast as lzo-rle. GPU textures (kgsl) are never
+swapped and are not part of these numbers. Most of the gain comes from 6G instead of 4G
+(`ZRAM_SIZE=6G`).
 
-### Verify & Toggle Optional Gaming Profile
+## Build options
+`build.yml` inputs; every build passes the CRC and config gates.
+| Input | Content | Default |
+|---|---|---|
+| `zstd` | zstd 1.5.7 library from Linux v6.15, plus `zstd.level`/`page_hint` parameters | on (v1.1.0) |
+| `zram_recomp` | zram driver from android15-6.6 (multi-compression, recompression), zram/zsmalloc built in, synchronous swap path kept | on (v1.1.0) |
+| `lz4` | LZ4 v1.11.1 (was 1.8.3/1.7.3), from the lib/lz4 v3 patch series that is still under upstream review | off: works, data intact, but no measurable gain on the Thor |
 
-```bash
-# Check boot log & live values from PC via ADB
-bash scripts/adb_verify_thor.sh
-adb shell "cat /data/local/tmp/ayn-thor-tuner.log"
+## Releases
+| Version | Contents |
+|---|---|
+| [v1.1.0](https://github.com/lucker6/ayn-thor-gki/releases/tag/v1.1.0) (current) | + zstd 1.5.7, zram recompression (built-in zram/zsmalloc), `thor-tuner` v0.2.0 |
+| [v1.0.0](https://github.com/lucker6/ayn-thor-gki/releases/tag/v1.0.0) | KernelSU-Next, NTSync, MGLRU, Baseband-guard, `thor-tuner` v0.1.1 |
 
-# Toggle optional gaming profile (OFF by default; resets to OFF on reboot)
-adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh on'"
-adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh off'"
-adb shell "su -c 'sh /data/adb/modules/ayn-thor-tuner/gaming-profile.sh status'"
-```
+## Install (unlocked bootloader, stock Android 13 only)
+1. Back up your own stock `boot` of the active slot first (keep it on your PC).
+2. Check the download: `sha256sum -c SHA256SUMS`.
+3. Test without writing anything: `adb reboot bootloader`, then `fastboot boot boot.img`.
+4. If everything works: `fastboot getvar current-slot`, then `fastboot flash boot_<slot> boot.img`.
+5. Install the KernelSU-Next manager, then `thor-tuner-*.zip` as a module.
 
----
+Back to stock: `fastboot flash boot_<slot> <your-stock-boot.img>`. Only `boot` is changed;
+`init_boot`, `vendor_boot`, `dtbo` and `vbmeta` stay stock.
 
-## Known Hardware Findings (AYN Thor Stock Android 13)
+## Approach
+- Every assumption is measured on the device first (`device/baseline/`).
+- Stock vendor modules must load unchanged: CI gates check the build against the CRCs
+  imported by all 600 stock `.ko` files (`scripts/check_module_crcs.py`).
+- Builds run only in GitHub Actions; before the long build, `scripts/precheck_changed.sh`
+  compiles every changed directory (and every user of a changed header) with `make -k`, so one
+  run reports all compile errors. Every kernel is tested with `fastboot boot` (RAM only)
+  before anything is flashed.
+- Benchmarks on the device: `scripts/zram_bench.sh` (fixed sample), `scripts/zram_scenarios.sh`
+  (workload models, any algorithm list), `scripts/zram_workload.sh <package>` (memory of a
+  running app).
 
-Documented here so other AYN Thor developers do not repeat the same dead ends:
+## Key finding
+The AYN stock kernel is **not** a plain Google GKI: it extends `struct mmc_host` and has
+different CRCs for the wakeup-source API. A stock Google GKI image therefore cannot load the
+SD-card, Wi-Fi, USB and charger modules. See `device/baseline/FINDINGS.md`.
 
-1. **`fastboot boot` is ignored on AYN Thor ABL:** Qualcomm's Android 13 GKI v4 bootloader (`boot_a` + separate `init_boot_a`) returns `OKAY` over USB for `fastboot boot`, but ignores the RAM image and boots directly from `boot_a` on flash. Always back up `boot_a.img` and `init_boot_a.img` first.
-2. **Stock `5.15.123-android13-8-gafd857749d1f` is a private AYN/Qualcomm commit:** Commit `afd857749d1f` does not exist in public AOSP `kernel/common`, and even a 100% vanilla AOSP `android13-5.15-lts` (`5.15.227`, `clang-r450784e`, `8,704/8,704` KMI CRC match, valid `AVBf`/`AVB0` footer) bootloops when flashed to `boot_a` while `vbmeta_a` is enforcing (`flags=0x0`).
-3. **Out-of-tree LKMs on Stock `5.15.123-android13-8`:** Stock Android 13 enforces strict Pre-kCFI (`CONFIG_CFI_CLANG=y` without `CONFIG_CFI_PERMISSIVE`), causing out-of-tree `.ko` modules (`ntsync.ko`, `zram-lkm`) to trigger a kernel reboot on `insmod` / Magisk bootloop protection.
-4. **Best remaining hardware optimization on Stock Android 13:** Adreno 740 GPU undervolting via **KonaBess Next** (respecting the **692 MHz** SM8550 TrustZone limit) + latest **Mesa Turnip** Vulkan drivers in Winlator/Switch.
+## Layout
+- `device/baseline/` – stock kernel config, module lists, module CRC reference, findings
+- `scripts/` – build, gate and benchmark tools
+- `configs/` – config fragments and the config-gate allowlist
+- `patches/` – vendored upstream patches with SHA256SUMS
+- `companion/thor-tuner/` – KernelSU tuner module
+- `.github/workflows/` – kernel build (`build.yml`), weekly upstream check (`update-check.yml`)
 
----
-
-## Upstream Projects & Credits
-
-- **KernelSU / Magisk Module Ecosystem:** Universal module installer compatible with Magisk v20.4+ and KernelSU-Next.
-- **Experimental GKI 5.15 Pipeline References** (in [patches/](patches/) & [scripts/verify_kmi_abi.py](scripts/verify_kmi_abi.py)):
-  - [AOSP `kernel/common`](https://android.googlesource.com/kernel/common) (`android13-5.15-lts`) & `master-kernel-build-2022/clang-r450784e`
-  - [`WildKernels/kernel_patches`](https://github.com/WildKernels/kernel_patches) (NTSync, BBRv3, GKI 5.15 ptrace)
-  - [`ravindu644/Droidspaces-OSS`](https://github.com/ravindu644/Droidspaces-OSS) (KMI-safe `CONFIG_SYSVIPC` kABI patch)
-  - [`trivl-dev/nuwa-gki-ksu-susfs`](https://github.com/trivl-dev/nuwa-gki-ksu-susfs) (offline KMI ABI CRC verification design)
-  - [`vc-teahouse/Baseband-guard`](https://github.com/vc-teahouse/Baseband-guard), [`KernelSU-Next/KernelSU-Next`](https://github.com/KernelSU-Next/KernelSU-Next), [`osm0sis/AnyKernel3`](https://github.com/osm0sis/AnyKernel3)
-  - [`KonaBess-Next/KonaBess-Next`](https://github.com/KonaBess-Next/KonaBess-Next) & [`meltingscales/ayn-thor-root-guide`](https://github.com/meltingscales/ayn-thor-root-guide)
+## Disclaimer
+Flashing custom kernels can brick your device. Use at your own risk; keep backups.
