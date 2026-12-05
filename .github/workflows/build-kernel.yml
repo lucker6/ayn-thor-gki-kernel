@@ -226,7 +226,7 @@ jobs:
           # 1. --thinlto-jobs=2 keeps vmlinux link peak RSS ~9 GB (zero swap thrashing on 16 GB runner)
           # 2. --thinlto-cache-dir reuses LLVM ThinLTO codegen objects across runs (bit-identical output)
           grep -q '^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$' "$KSRC/Makefile"
-          sed -i "s|^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$|&\nKBUILD_LDFLAGS += --thinlto-jobs=2 --thinlto-cache-dir=${THINLTO_CACHE} --thinlto-cache-policy=cache_size_bytes=2g:prune_after=7d|" "$KSRC/Makefile"
+          sed -i "s|^KBUILD_LDFLAGS += -mllvm -import-instr-limit=5$|&\nKBUILD_LDFLAGS += --thinlto-jobs=2 --thinlto-cache-dir=${THINLTO_CACHE} --thinlto-cache-policy=cache_size_bytes=2g:prune_after=168h|" "$KSRC/Makefile"
           grep -n 'thinlto' "$KSRC/Makefile"
 
           # 3. Enable parallel BTF encoding in pahole while keeping all upstream pahole-flags.sh options.
@@ -402,5 +402,5 @@ jobs:
             echo "- ACK: \`${{ inputs.kernel_branch }}\` @ \`${ACK_SHA:-?}\`, Clang \`${{ inputs.clang_version }}\`, compat \`${{ inputs.ayn_compat }}\`, erratum_2645198 \`${{ inputs.erratum_2645198 }}\`, lz4 \`${{ inputs.lz4 }}\`"
             echo "- Release: \`$(cat kernelrelease.txt 2>/dev/null)\`"
             echo "- Kernel compile+link time: \`${BUILD_SECONDS:-?}s\`"
-            echo '```'; tail -n 3 config_gate.txt 2>/dev/null; tail -n 15 crc_gate.txt 2>/dev/null; echo '```'
+            echo '```'; (tail -n 3 config_gate.txt 2>/dev/null || true); (tail -n 15 crc_gate.txt 2>/dev/null || true); echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
