@@ -1,11 +1,11 @@
-# ayn-thor-gki-kernel (`fast-ci-v1.2`)
+# ayn-thor-gki-kernel
 
 KMI-safe GKI 2.0 kernel (`android13-5.15-lts`, KMI generation 8) for the **AYN Thor**
 (Snapdragon 8 Gen 2 / SM8550 `kalama`) running **stock Android 13**, tuned for PC gaming
 (Winlator, DroidDeck), console emulation (Eden, PS2, 3DS, Dolphin, RetroArch, PPSSPP),
 dual-screen multitasking and Wi-Fi game streaming (Moonlight, Artemis, Chiaki).
 
-> **Status (2026-12-05, branch `fast-ci-v1.2`):**
+> **Status (2026-12-05, `main`):**
 > Verified via RAM-only `fastboot boot` on the AYN Thor (`5.15.227-android13-8-g1d074c45c456`,
 > [Run #47572560829](https://github.com/lucker6/ayn-thor-gki-kernel/actions/runs/47572560829)):
 > **385/385** stock modules loaded (`vendor.all.modules.ready=1`), **0** CRC mismatches,
@@ -77,7 +77,7 @@ Manual `workflow_dispatch` builds on `ubuntu-24.04` (no automatic builds) with s
 - Cached pinned ACK source tree + parallel host setup + `pahole -j$(nproc)` parallel BTF encoding
 - Pre-check step (`scripts/precheck_changed.sh`) reporting all compile errors before the full build
 
-| Workflow input | Description | Default (`fast-ci-v1.2`) |
+| Workflow input | Description | Default |
 |---|---|---|
 | `kernel_branch` / `ack_commit` | Pinned ACK branch & full SHA | `android13-5.15-lts` @ `f8168587f2fe` (`5.15.227`) |
 | `clang_version` | Pinned AOSP Clang prebuilt | `r639965` (Clang 24.0.1) |
