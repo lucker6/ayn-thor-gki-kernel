@@ -57,8 +57,8 @@ on:
         type: choice
         options: ["off", "on"]
       erratum_2645198:
-        description: "ARM Cortex-A715 Erratum #2645198 workaround (mprotect X->NX, KMI-neutral): off | on"
-        default: "on"
+        description: "ARM Cortex-A715 Erratum #2645198 workaround (mprotect X->NX, KMI-neutral, opt-in): off | on"
+        default: "off"
         type: choice
         options: ["off", "on"]
       lz4:
