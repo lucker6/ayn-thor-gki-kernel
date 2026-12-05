@@ -62,8 +62,8 @@ on:
         type: choice
         options: ["off", "on"]
       lz4:
-        description: "LZ4 v1.11.1 (unmerged v3 series; measured no zram gain): off | on"
-        default: "off"
+        description: "LZ4 v1.11.1 (unmerged v3 series; enabled by user request for next build): off | on"
+        default: "on"
         type: choice
         options: ["off", "on"]
       crc_only:
@@ -390,7 +390,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: thor-gki-${{ env.ACK_SHA }}-${{ inputs.clang_version }}-e2645198-${{ inputs.erratum_2645198 }}-${{ github.run_id }}
+          name: thor-gki-${{ env.ACK_SHA }}-${{ inputs.clang_version }}-e2645198-${{ inputs.erratum_2645198 }}-lz4-${{ inputs.lz4 }}-${{ github.run_id }}
           path: dist/
           retention-days: 14
 
@@ -399,7 +399,7 @@ jobs:
         run: |
           {
             echo "## AYN Thor GKI Fast-CI Build"
-            echo "- ACK: \`${{ inputs.kernel_branch }}\` @ \`${ACK_SHA:-?}\`, Clang \`${{ inputs.clang_version }}\`, compat \`${{ inputs.ayn_compat }}\`, erratum_2645198 \`${{ inputs.erratum_2645198 }}\`"
+            echo "- ACK: \`${{ inputs.kernel_branch }}\` @ \`${ACK_SHA:-?}\`, Clang \`${{ inputs.clang_version }}\`, compat \`${{ inputs.ayn_compat }}\`, erratum_2645198 \`${{ inputs.erratum_2645198 }}\`, lz4 \`${{ inputs.lz4 }}\`"
             echo "- Release: \`$(cat kernelrelease.txt 2>/dev/null)\`"
             echo "- Kernel compile+link time: \`${BUILD_SECONDS:-?}s\`"
             echo '```'; tail -n 3 config_gate.txt 2>/dev/null; tail -n 15 crc_gate.txt 2>/dev/null; echo '```'
